@@ -366,10 +366,33 @@ ctx.setTransform(1, 0, 0, 1, 0, 0);
 ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 ctx.restore();
 const fast = Boolean(this.calm?.());
-for (const s of this.strokes) {
-if (fast && s.points.length > 1) drawFastBatch(ctx, s, 1);
-else drawStroke(ctx, s, 0, true);
+for (const s of this.strokes) paintStroke(ctx, s, fast);
 }
+// Repaint only the paper under `box` (paper units). Less to draw, and an e-ink panel refreshes just that patch, not the whole pad.
+#repaint(box) {
+if (!box) return;
+if (this.replaying || !this.backingScale) return this.redraw();
+const k = this.backingScale;
+const x0 = Math.max(0, Math.floor(box[0] * k) - 1);
+const y0 = Math.max(0, Math.floor(box[1] * k) - 1);
+const x1 = Math.min(this.canvas.width, Math.ceil(box[2] * k) + 1);
+const y1 = Math.min(this.canvas.height, Math.ceil(box[3] * k) + 1);
+if (x1 <= x0 || y1 <= y0) return;
+const w = x1 - x0;
+const h = y1 - y0;
+if (w * h * 2 > this.canvas.width * this.canvas.height) return this.redraw();
+const { ctx } = this;
+ctx.save();
+ctx.setTransform(1, 0, 0, 1, 0, 0);
+ctx.beginPath();
+ctx.rect(x0, y0, w, h);
+ctx.clip();
+ctx.clearRect(x0, y0, w, h);
+ctx.setTransform(k, 0, 0, k, 0, 0);
+const fast = Boolean(this.calm?.());
+const area = [x0 / k, y0 / k, x1 / k, y1 / k];
+for (const s of this.strokes) if (overlaps(boundsOf(s), area)) paintStroke(ctx, s, fast);
+ctx.restore();
 }
 stopReplay() {
 clearTimeout(this.replayTimer);
@@ -428,7 +451,7 @@ for (const m of action.marks) m.y = round1(m.y - action.dy);
 this.height = action.from;
 }
 this.redoStack.push(action);
-this.#changed(resizes(action));
+this.#changed(action);
 }
 undoIfLast(action) {
 if (this.readOnly || this.destroyed || this.active) return false;
@@ -444,7 +467,7 @@ const action = this.redoStack.pop();
 if (!action) return;
 this.#apply(action);
 this.undoStack.push(action);
-this.#changed(resizes(action));
+this.#changed(action);
 }
 clear() {
 if (this.readOnly || this.destroyed) return;
@@ -462,7 +485,7 @@ this.#do({ type: "space", from: this.height, to: Math.min(this.height + units, M
 this.#apply(action);
 this.undoStack.push(action);
 this.redoStack = [];
-this.#changed(resizes(action));
+this.#changed(action);
 }
 #apply(action) {
 if (action.type === "add") {
@@ -480,8 +503,10 @@ for (const m of action.marks) m.y = round1(m.y + action.dy); // a tutor's marks 
 this.height = action.to;
 }
 }
-#changed(relayout) {
-if (relayout) this.layout();
+#changed(action) {
+const box = action.type === "add" ? boundsOf(action.stroke) : action.type === "erase" ? unionOf(action.erased.map((e) => e.stroke)) : null;
+if (resizes(action)) this.layout();
+else if (box) this.#repaint(box);
 else this.redraw();
 this.onChange();
 }
@@ -559,7 +584,7 @@ return;
 this.onInk({ type: "start" });
 if (erases(e)) {
 this.active = { pointerId: e.pointerId, pointerType: e.pointerType, kind: "erase", erased: [], last: this.#point(e) };
-this.#eraseAt(this.active.last);
+this.#repaint(this.#eraseAt(this.active.last));
 } else {
 const p = this.#point(e);
 const stroke = { color: tools.color, size: tools.size, points: [p] };
@@ -622,11 +647,13 @@ return;
 }
 const events = e.getCoalescedEvents?.() ?? [];
 if (a.kind === "erase") {
+let dirty = null;
 for (const ev of events.length ? events : [e]) {
 const p = this.#point(ev);
-this.#eraseAlong(a.last, p);
+dirty = unionBoxes(dirty, this.#eraseAlong(a.last, p));
 a.last = p;
 }
+this.#repaint(dirty); // once per event, however many strokes the sweep took
 return;
 }
 const fast = Boolean(this.calm?.());
@@ -813,7 +840,7 @@ clearTimeout(this.holdTimer);
 this.#clearPrediction();
 const at = this.strokes.lastIndexOf(a.stroke);
 if (at >= 0) this.strokes.splice(at, 1);
-this.redraw();
+this.#repaint(boundsOf(a.stroke));
 }
 #drawSpace(a) {
 const { ctx } = this;
@@ -892,7 +919,7 @@ const action = { type: "erase", erased };
 this.undoStack.push(action);
 this.onInk({ type: "erase", count: erased.length });
 window.dispatchEvent(new CustomEvent("scholar:scratch-out", { detail: { pad: this, count: erased.length, action } }));
-this.redraw(); // ink was taken away
+this.#repaint(unionOf([stroke, ...erased.map((x) => x.stroke)])); // the scribble and the ink it took away
 } else {
 this.onInk({ type: "add" });
 const grow = this.#growFor(stroke);
@@ -928,22 +955,27 @@ return [round1(x), round1(y), round2(pressure)];
 }
 #eraseAlong(from, to) {
 const steps = Math.max(1, Math.ceil(Math.hypot(to[0] - from[0], to[1] - from[1]) / (ERASER_RADIUS / 2)));
+let dirty = null;
 for (let i = 1; i <= steps; i++) {
 const t = i / steps;
-this.#eraseAt([from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]);
+dirty = unionBoxes(dirty, this.#eraseAt([from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]));
 }
+return dirty;
 }
+// Takes the strokes under the eraser and returns the box they covered (null when none), for the caller to repaint once.
 #eraseAt([x, y]) {
-let removed = false;
+let dirty = null;
 for (let i = this.strokes.length - 1; i >= 0; i--) {
 const s = this.strokes[i];
+const b = boundsOf(s);
+if (x < b[0] - ERASER_RADIUS || x > b[2] + ERASER_RADIUS || y < b[1] - ERASER_RADIUS || y > b[3] + ERASER_RADIUS) continue;
 if (strokeHits(s, x, y, ERASER_RADIUS + s.size / 2)) {
 this.active.erased.push({ index: i, stroke: s });
 this.strokes.splice(i, 1);
-removed = true;
+dirty = unionBoxes(dirty, b);
 }
 }
-if (removed) this.redraw();
+return dirty;
 }
 setMarks(marks) {
 if (this.destroyed) return;
@@ -1117,7 +1149,35 @@ return `Your tutor's marks: ${items.join("; ")}.`;
 }
 const topOf = (s) => s.points.reduce((y, p) => Math.min(y, p[1]), Infinity);
 function moveDown(strokes, dy) {
-for (const s of strokes) for (const p of s.points) p[1] = round1(p[1] + dy);
+for (const s of strokes) {
+for (const p of s.points) p[1] = round1(p[1] + dy);
+boxes.delete(s.points);
+}
+}
+// A stroke's ink box in paper units, padded by its widest nib. Keyed by the points array (a straightened line gets a new one) and its length (a live stroke grows).
+const boxes = new WeakMap();
+function boundsOf(s) {
+const pts = s.points;
+const hit = boxes.get(pts);
+if (hit && hit.n === pts.length) return hit.box;
+let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+for (const [x, y] of pts) {
+if (x < x0) x0 = x;
+if (x > x1) x1 = x;
+if (y < y0) y0 = y;
+if (y > y1) y1 = y;
+}
+const r = widthAt(s.size, 1) / 2 + 2;
+const box = [x0 - r, y0 - r, x1 + r, y1 + r];
+boxes.set(pts, { n: pts.length, box });
+return box;
+}
+const unionBoxes = (a, b) => (!a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
+const unionOf = (strokes) => strokes.reduce((box, s) => unionBoxes(box, boundsOf(s)), null);
+const overlaps = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+function paintStroke(ctx, s, fast) {
+if (fast && s.points.length > 1) drawFastBatch(ctx, s, 1);
+else drawStroke(ctx, s, 0, true);
 }
 function widthAt(size, pressure) {
 return size * (0.35 + pressure * 1.3);
