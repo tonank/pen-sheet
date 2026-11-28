@@ -4580,7 +4580,7 @@ if (f.rubric?.length && Array.isArray(g?.met)) {
 const missedCrit = f.rubric.filter((_, idx) => !g.met.includes(idx + 1));
 if (missedCrit.length) notes.push(`unmet rubric criteria: ${missedCrit.join("; ")}`);
 }
-targets.push(`- **${f.label}** (${notes.join(" | ")})`);
+targets.push(`- **${f.label}**${f.problem ? ` [problem: ${f.problem}]` : ""} (${notes.join(" | ")})`);
 }
 return [
 `Create a focused 3–5 question follow-up handwritten practice worksheet (using pen-sheet HTML with <pen-header>, <pen-toolbar>, <pen-input>, and <pen-submit>) targeting ONLY the weak spots from my recent "${title}" attempt.`,
@@ -4641,6 +4641,7 @@ const conf = typeof confidences !== "undefined" ? confidences.get(f.id) : "";
 const confLabel = conf ? ` [${word(conf)}]` : "";
 const flagLabel = f.flagged ? " ⚑" : "";
 lines.push(`### ${f.index}. ${f.label} — ${statusLabel}${ptsLabel}${confLabel}${flagLabel}`);
+if (f.problem) lines.push(`- **Problem:** ${f.problem}`);
 if (g?.readAs) lines.push(`- **I read:** ${g.readAs}`);
 if (g?.feedback || g?.comment) lines.push(`- **Feedback:** ${g.feedback || g.comment}`);
 if (g?.nudge) lines.push(`- **Hint:** ${g.nudge}`);
@@ -5786,6 +5787,7 @@ id: p.name,
 index: idx + 1,
 el: p,
 label: labelOf(p) || p.name,
+problem: p.pad.band?.text ?? null,
 points: p.hasAttribute("points") ? pointsOf(p) : null,
 rubric: rubricOf(p),
 answered: !p.pad.isEmpty,
