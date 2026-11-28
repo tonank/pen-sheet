@@ -3464,7 +3464,51 @@ body.push(rule(bx, (start + dividend.length) * CELL + 4, CELL));
 const height = 2 * CELL + 4;
 return { svg: svgDoc(height, room, body.join("")), height, text: `${dividend} ÷ ${divisor} (long division)` };
 }
-const LAYOUTS = { column: columnLayout, division: divisionLayout };
+const FRACTION_TOKEN = /\s*(?:(\d+)\s*\/\s*(\d+)|(\d+)|([-+−×*·÷:=]))/y;
+const FRACTION_OPS = { "-": "−", "−": "−", "+": "+", "×": "×", "*": "×", "·": "×", "÷": "÷", ":": "÷", "=": "=" };
+// "3/4 + 1/6", "2 1/3 − 5/6 =", "7/8 ÷ 2": fractions stacked over a bar on the ruled line, whole numbers and signs level with the bar.
+function fractionLayout(src, room) {
+const parts = [];
+FRACTION_TOKEN.lastIndex = 0;
+while (FRACTION_TOKEN.lastIndex < src.length) {
+const at = FRACTION_TOKEN.lastIndex;
+const m = FRACTION_TOKEN.exec(src);
+if (!m) {
+if (/^\s*$/.test(src.slice(at))) break;
+return null;
+}
+if (m[1] !== undefined) parts.push({ num: m[1], den: m[2] });
+else if (m[3] !== undefined) parts.push({ whole: m[3] });
+else parts.push({ op: FRACTION_OPS[m[4]] });
+}
+if (!parts.some((p) => p.num !== undefined)) return null;
+const body = [];
+const barY = 2 * CELL;
+const level = (ch, col) =>
+`<text x="${(col + 0.5) * CELL}" y="${barY + 13}" text-anchor="middle" font-family="${FONT}" font-size="${DIGIT_SIZE}" fill="${INK}">${esc(ch)}</text>`;
+let col = 1;
+for (const p of parts) {
+if (p.op) {
+body.push(level(p.op, col));
+col += 1;
+} else if (p.whole !== undefined) {
+[...p.whole].forEach((ch, j) => body.push(level(ch, col + j)));
+col += p.whole.length;
+} else {
+const w = Math.max(1, Math.ceil(Math.max(p.num.length, p.den.length) * 0.62));
+const cx = (col + w / 2) * CELL;
+const word = (s, row) => `<text x="${cx}" y="${(row + 1) * CELL - 12}" text-anchor="middle" font-family="${FONT}" font-size="${DIGIT_SIZE}" fill="${INK}">${esc(s)}</text>`;
+body.push(word(p.num, 1), word(p.den, 2));
+body.push(rule(col * CELL + 6, (col + w) * CELL - 6, barY));
+col += w;
+}
+}
+if (col + 1 > PAPER_WIDTH / CELL) return null;
+const height = 3 * CELL + 4;
+const text = parts.map((p) => p.op ?? p.whole ?? `${p.num}/${p.den}`).join(" ");
+return { svg: svgDoc(height, room, body.join("")), height, text: `${text} (stacked fractions)` };
+}
+const LAYOUTS = { column: columnLayout, division: divisionLayout, fraction: fractionLayout };
 // The problem printed at the top of the writing space: { svg, height (paper units), text (what it says, for the tutor) }. `room` adds blank paper below (for the PDF).
 function problemFigure(src, layout = "text", room = 0) {
 const text = String(src ?? "").trim();

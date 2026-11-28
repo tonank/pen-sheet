@@ -84,9 +84,26 @@
   </section>
 
   <section>
-    <h2>5. Word problem</h2>
+    <h2>5. Adding fractions</h2>
+    <p>Find a common denominator, then add. Simplify your answer.</p>
     <pen-input
       name="q5"
+      label="Adding fractions"
+      points="3"
+      vary="a=1..4; b=3..9; c=1..4; d=3..9; a < b; c < d; b != d; gcd(a, b) == 1; gcd(c, d) == 1; n=a*d + c*b; m=b*d; g=gcd(n, m)"
+      problem="{a}/{b} + {c}/{d} ="
+      problem-layout="fraction"
+      solution="{n/g}/{m/g}"
+      hint="Use {b*d} as a common denominator, or a smaller common multiple of {b} and {d}."
+      paper="grid"
+      height="220"
+    ></pen-input>
+  </section>
+
+  <section>
+    <h2>6. Word problem</h2>
+    <pen-input
+      name="q6"
       label="Change from a note"
       points="3"
       vary="who=Mia|Leo|Ana|Sam; n=3..8; p=2..6; note=20|50; n*p < note"

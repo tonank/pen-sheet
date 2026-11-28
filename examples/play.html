@@ -119,7 +119,7 @@
         } else {
           pen.setAttribute("paper", ["grid", "dots", "ruled", "blank"].includes(q.paper) ? q.paper : "ruled");
           if (q.problem) pen.setAttribute("problem", String(q.problem));
-          if (["column", "division"].includes(q.problemLayout)) pen.setAttribute("problem-layout", q.problemLayout);
+          if (["column", "division", "fraction"].includes(q.problemLayout)) pen.setAttribute("problem-layout", q.problemLayout);
           pen.setAttribute("height", String(Math.max(200, Math.min(900, Number(q.height) || 400))));
         }
         sec.append(pen);

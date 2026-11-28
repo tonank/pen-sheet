@@ -9,7 +9,7 @@ Zero-dependency **e-ink & stylus worksheet Web Components** (`<pen-toolbar>`, `<
 - **[Interactive Stylus Showcase](https://tonank.github.io/pen-sheet/)** — algebra, explanation, number-line SVG, rubrics, hints, confidence calibration, Full screen, private Scratchpad & `.pen.json` backup
 - **[Algorithms & Recurrences Midterm](https://tonank.github.io/pen-sheet/examples/algorithms-midterm.html)** — 25-min timed mock exam with Merge Sort tree, Coin Change DP table SVG & binary search bug hunt
 - **[Calculus & Mechanics Practice](https://tonank.github.io/pen-sheet/examples/calculus-physics.html)** — chain rule, inclined-plane Free-Body Diagram SVG & integration misconception
-- **[Written Methods Practice](https://tonank.github.io/pen-sheet/examples/fresh-practice.html)** — column addition, subtraction, long multiplication and long division printed in the writing space, with new numbers on every Fresh retake
+- **[Written Methods Practice](https://tonank.github.io/pen-sheet/examples/fresh-practice.html)** — column addition, subtraction, long multiplication, long division and stacked fractions printed in the writing space, with new numbers on every Fresh retake
 - **[German A2/B1 Writing Journal](https://tonank.github.io/pen-sheet/examples/language-journal.html)** — target-language writing with English coaching (`data-feedback-lang="en"`)
 
 ---
