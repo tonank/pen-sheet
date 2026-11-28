@@ -655,6 +655,8 @@ ${sections}
       questions.forEach((q, idx) => {
         lines.push(`## ${q.heading || `${idx + 1}. Question`}${q.points ? ` (${q.points} pts)` : ""}`);
         if (q.prompt) lines.push(q.prompt);
+        if (q.problem?.trim()) lines.push(`- **Printed in the writing space${q.problemLayout && q.problemLayout !== "text" ? ` (${q.problemLayout})` : ""}:** ${q.problem.trim()}`);
+        if (q.vary?.trim()) lines.push(`- **Numbers change for every student and retake:** \`${q.vary.trim()}\`. Each {…} below is a formula in those numbers; a student's actual numbers are printed on their pad and saved in their .pen.json backup.`);
         if (q.say) lines.push(`- **Dictation script:** ${q.say}`);
         if (q.rubric) lines.push(`- **Rubric:** ${q.rubric}`);
         if (q.hint) lines.push(`- **Hint:** ${q.hint}`);
