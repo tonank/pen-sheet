@@ -318,7 +318,7 @@ this.viewHeight = this.height;
 const contentW = this.#contentWidth();
 this.scale = Math.min(cssWidth / contentW, MAX_WRITING_SCALE);
 this.paperWidth = Math.max(contentW, Math.round(cssWidth / this.scale));
-const minUnits = this.minCssHeight > 0 ? Math.ceil(this.minCssHeight / this.scale / LINE_GAP) * LINE_GAP : 0;
+const minUnits = this.minCssHeight > 0 ? Math.floor(this.minCssHeight / this.scale / LINE_GAP) * LINE_GAP : 0;
 this.viewHeight = Math.min(MAX_HEIGHT, Math.max(this.height, minUnits));
 }
 const cssHeight = Math.round(this.viewHeight * this.scale);
@@ -5444,10 +5444,6 @@ submitEl.classList.toggle("pen-focus-hidden", !graded && focusIndex !== groups.l
 const cur = groups[focusIndex].el;
 activePad = cur.pad;
 noteFieldActivity(cur.name);
-if (!cur.pad.figure && typeof window !== "undefined") {
-const availH = Math.max(320, Math.round(window.innerHeight - (taskPromptHidden ? 110 : 210)));
-cur.pad.setMinCssHeight?.(availH);
-}
 const curLabel = labelOf(cur) || cur.name || `Question ${focusIndex + 1}`;
 const curPts = cur.hasAttribute("points") ? pointsOf(cur) : 0;
 const isFlagged = Boolean(cur.name && flagged.has(cur.name));
@@ -5535,6 +5531,17 @@ h("div", { class: "pen-task-dots" }, ...dots),
 const lastNode = groups[focusIndex].nodes.at(-1);
 if (lastNode) lastNode.after(bar);
 }
+fitTaskPad(cur, groups[focusIndex]);
+}
+// The pad in full screen fills what the screen has left below the prompt and above the bottom bar, so a question needs no scrolling (each scroll is a full e-ink refresh).
+function fitTaskPad(cur, group) {
+if (cur.pad.figure) return;
+const bar = document.getElementById("pen-focus-bar");
+const last = bar ?? group.nodes.at(-1) ?? cur;
+const padH = cur.pad.el.getBoundingClientRect().height;
+const bottom = last.getBoundingClientRect().bottom + window.scrollY + (parseFloat(getComputedStyle(last).marginBottom) || 0) + (parseFloat(getComputedStyle(document.body).paddingBottom) || 0);
+const others = bottom - padH;
+cur.pad.setMinCssHeight(Math.max(320, Math.floor(window.innerHeight - others) - 2));
 }
 const INK_COLORS = [
 ["#1f2937", "Black ink"],
@@ -7196,6 +7203,15 @@ menuOpen = false;
 navOpen = false;
 refreshTools();
 }
+});
+let refitTimer = 0;
+window.addEventListener("resize", () => {
+if (!focusMode) return;
+clearTimeout(refitTimer);
+refitTimer = setTimeout(() => {
+const group = focusGroups()[focusIndex];
+if (focusMode && group && !group.el.pad.active) fitTaskPad(group.el, group);
+}, 250);
 });
 window.addEventListener("popstate", () => {
 if (focusMode) exitTaskPane({ fromPopState: true });
