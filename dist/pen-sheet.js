@@ -3366,12 +3366,13 @@ return whole;
 });
 }
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-let measureCtx;
+// Widths from a fixed table, not the device's fonts: a Boox without Georgia must wrap a problem onto the same lines as the teacher's computer, or saved ink lands a line off.
+const NARROW = /[ilj.,;:!|'()[]fts]/;
+const WIDE = /[MWmw@%—]/;
 function textWidth(s) {
-measureCtx ??= document.createElement("canvas").getContext("2d");
-if (!measureCtx) return s.length * TEXT_SIZE * 0.5;
-measureCtx.font = `${TEXT_SIZE}px ${FONT}`;
-return measureCtx.measureText(s).width;
+let em = 0;
+for (const ch of s) em += NARROW.test(ch) ? 0.3 : WIDE.test(ch) ? 0.86 : /[A-Z]/.test(ch) ? 0.68 : 0.52;
+return em * TEXT_SIZE * 0.96;
 }
 function wrap(line, width) {
 const out = [];
