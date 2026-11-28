@@ -1,49 +1,102 @@
 <!doctype html>
-<html lang="en" class="hwq-eink">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Notebook Stylus Test</title>
   <style>
-    body {
-      max-width: 820px;
-      margin: 0 auto;
-      padding: 0 1rem 3rem;
-      font-family: system-ui, -apple-system, sans-serif;
-      line-height: 1.5;
-      background: #fff;
-      color: #000;
+    .site-nav {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.65rem 1rem;
+      padding: 0.85rem 0 0.75rem;
+      margin: 0 0 0.35rem;
+      border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+      font-size: 0.84rem;
     }
-    .note { margin: 0 0 1rem; font-size: 0.92rem; opacity: 0.85; }
-    .gallery { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; margin: 0 0 1rem; font-size: 0.86rem; }
-    .gallery a, .gallery button { color: inherit; background: transparent; padding: 0.22rem 0.58rem; border: 1px solid currentColor; border-radius: 999px; text-decoration: none; font: inherit; cursor: pointer; }
-    .gallery code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; }
-    section { margin: 1.25rem 0; }
-    h2 { font-size: 1.05rem; margin: 0 0 0.35rem; }
-    @media print { .note, .gallery { display: none !important; } }
+    .site-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: inherit;
+      text-decoration: none;
+    }
+    .site-brand-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: currentColor;
+    }
+    .gallery {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.25rem 0.75rem;
+    }
+    .gallery a {
+      color: var(--pen-muted, #64748b);
+      text-decoration: none;
+      font-weight: 500;
+      padding: 0.2rem 0;
+    }
+    .gallery a:hover { color: var(--pen-ink, #111827); }
+    .gallery a.studio-link {
+      color: var(--pen-ink, #111827);
+      font-weight: 600;
+    }
+    .skill-cmd {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      min-height: 28px;
+      padding: 0 0.6rem;
+      border: 1px solid var(--pen-border-strong, rgba(15, 23, 42, 0.18));
+      border-radius: 999px;
+      background: var(--pen-surface, #fff);
+      color: var(--pen-ink, #111827);
+      font: inherit;
+      font-size: 0.78rem;
+      cursor: pointer;
+    }
+    .skill-cmd code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.76rem;
+    }
+    .note {
+      margin: -0.9rem 0 1.4rem;
+      font-size: 0.84rem;
+      color: var(--pen-muted, #64748b);
+    }
+    @media print { .site-nav, .note { display: none !important; } }
   </style>
 </head>
 <body>
   <pen-toolbar timer="15"></pen-toolbar>
-  <pen-header subtitle="Write with your stylus — scribble to erase, hold a line to straighten, tap ⚑ to flag, or 🎯 Focus mode for one question at a time." student-name></pen-header>
+  <div class="site-nav">
+    <a class="site-brand" href="./index.html"><span class="site-brand-dot" aria-hidden="true"></span>pen-sheet</a>
+    <nav class="gallery" aria-label="More worksheet examples">
+      <a class="studio-link" href="./examples/builder.html">Worksheet Studio</a>
+      <a href="./examples/algorithms-midterm.html">Algorithms</a>
+      <a href="./examples/calculus-physics.html">Calculus &amp; Physics</a>
+      <a href="./examples/language-journal.html">German</a>
+      <a href="https://github.com/tonank/pen-sheet" target="_blank" rel="noopener">GitHub</a>
+      <button type="button" class="skill-cmd" id="copy-skill-cmd" title="Install as an AI Agent Skill (Claude Code, Codex, Antigravity, Gemini CLI)"><code>npx skills add tonank/pen-sheet</code></button>
+    </nav>
+  </div>
+  <pen-header subtitle="Write with your stylus — scribble to erase, hold a line to straighten, or tap Focus on any question for a full-screen desk." student-name></pen-header>
   <pen-reference title="Quick Controls &amp; Tips">
 - **Scribble-to-erase:** scratch back and forth over any stroke to erase it.
 - **Straight lines:** draw a line and hold the pen still for half a second.
-- **Notebook paper:** switch between **Ruled**, **Grid**, **Dots**, or **Blank** in `⚙`, or tap **`↕ Make room`** to slide ink down and insert a missed step.
+- **Notebook paper:** switch between **Ruled**, **Grid**, **Dots**, or **Blank** in `⚙`, or choose **Make room** to slide ink down and insert a missed step.
 - **Self-check rubrics:** tap any checklist chip (`☐`) above a pad to tick it (`☑`) as you verify your steps before handing in.
-- **Shortcuts:** `⛶` Full-screen task pane · `Alt+W` Full width · `Alt+R` Formula sheet · `Alt+S` Scratchpad · `Alt+F` Focus mode · `Alt+←/→` Prev/Next · `Ctrl/Cmd+Z` Undo.
-- **Teacher / self review:** tap **⚙ → 🖍 Teacher review** to stamp red-pen marks (`✓ ✗ ○ ?`) with optional margin notes directly onto handwriting, or **▶ Replay** after hand-in to watch strokes unfold.
+- **Shortcuts:** `⤢ Focus` Full-screen task pane · `Alt+W` Full width · `Alt+R` Formula sheet · `Alt+S` Scratchpad · `Alt+F` Focus mode · `Alt+←/→` Prev/Next · `Ctrl/Cmd+Z` Undo.
+- **Teacher / self review:** open **⚙ → Teacher review** to stamp red-pen marks (`✓ ✗ ○ ?`) with optional margin notes directly onto handwriting, or **Replay** after hand-in to watch strokes unfold.
   </pen-reference>
-  <nav class="gallery" aria-label="More worksheet examples">
-    <span>Explore:</span>
-    <a href="./examples/builder.html">✨ Worksheet Studio</a>
-    <a href="./examples/algorithms-midterm.html">Algorithms Midterm</a>
-    <a href="./examples/calculus-physics.html">Calculus &amp; Physics</a>
-    <a href="./examples/language-journal.html">German Journal</a>
-    <a href="https://github.com/tonank/pen-sheet" target="_blank" rel="noopener">GitHub</a>
-    <button type="button" id="copy-skill-cmd" title="Install as an AI Agent Skill (Claude Code, Codex, Antigravity, Gemini CLI)">📋 <code>npx skills add tonank/pen-sheet</code></button>
-  </nav>
-  <p class="note">Connect your own ChatGPT, Gemini, or Claude key via <strong>⚙ → 🤖 Grader setup</strong> for live Socratic coaching, grade offline via <strong>⚙ → 🖍 Teacher review</strong>, or use <strong>📋 Copy for AI</strong> / <strong>📄 Download PDF</strong>.</p>
+  <p class="note">Connect OpenAI, Gemini, or Claude via <strong>⚙ → Grader setup</strong> for live Socratic coaching, grade offline with <strong>Teacher review</strong>, or export a <strong>PDF</strong>.</p>
 
   <section>
     <h2>1. Solve for x and show each step: 3(x − 4) = 15</h2>

@@ -5,75 +5,78 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>pen-sheet Worksheet Studio — No-Code Stylus Test Builder</title>
   <style>
-    :root { --bg: #f8fafc; --card: #ffffff; --fg: #0f172a; --muted: #475569; --border: #cbd5e1; --accent: #0f172a; }
+    :root { --bg: #f4f4f2; --card: #ffffff; --fg: #111827; --muted: #64748b; --border: rgba(15,23,42,0.12); --border-strong: rgba(15,23,42,0.22); --accent: #111827; }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.5; }
-    header { background: var(--card); border-bottom: 1px solid var(--border); padding: 1rem 1.25rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
-    header h1 { margin: 0; font-size: 1.2rem; }
-    header p { margin: 0.15rem 0 0; font-size: 0.88rem; color: var(--muted); }
-    .top-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
-    .top-actions select { width: auto; min-height: 38px; padding: 0 0.7rem; }
-    button, .btn { min-height: 38px; padding: 0 0.85rem; border: 1px solid var(--accent); border-radius: 8px; background: var(--card); color: var(--fg); font: inherit; font-size: 0.88rem; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 0.3rem; }
-    button.primary { background: var(--accent); color: #fff; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--fg); line-height: 1.5; -webkit-font-smoothing: antialiased; }
+    header { position: sticky; top: 0; z-index: 20; background: rgba(255,255,255,0.92); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); padding: 0.72rem 1.35rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.65rem; }
+    header h1 { margin: 0; font-size: 1.05rem; font-weight: 700; letter-spacing: -0.02em; }
+    header p { margin: 0.1rem 0 0; font-size: 0.81rem; color: var(--muted); }
+    .top-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+    .top-actions select { width: auto; min-height: 34px; padding: 0 0.65rem; font-size: 0.82rem; }
+    button, .btn { min-height: 34px; padding: 0 0.72rem; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--card); color: var(--fg); font: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 0.3rem; transition: background-color 120ms ease, border-color 120ms ease; }
+    button:hover:not(:disabled), .btn:hover { background: #f8fafc; border-color: rgba(15,23,42,0.34); }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button.primary:hover { background: #1e293b; border-color: #1e293b; }
     button.ghost { border-color: var(--border); font-weight: 500; }
     button.ghost[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
-    main { max-width: 1360px; margin: 0 auto; padding: 1rem 1.25rem 3rem; display: grid; grid-template-columns: minmax(340px, 1fr) minmax(380px, 1.08fr); gap: 1.25rem; align-items: start; }
+    main { max-width: 1400px; margin: 0 auto; padding: 1.15rem 1.35rem 3rem; display: grid; grid-template-columns: minmax(360px, 1fr) minmax(400px, 1.08fr); gap: 1.25rem; align-items: start; }
     @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
-    .panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1rem; box-shadow: 0 1px 2px rgb(15 23 42 / 0.04); }
-    .panel h2 { margin: 0 0 0.75rem; font-size: 1rem; }
-    .meta-pill { font-size: 0.8rem; font-weight: 600; color: var(--muted); background: #f1f5f9; border: 1px solid var(--border); border-radius: 999px; padding: 0.16rem 0.6rem; }
-    .preflight-warn { font-size: 0.78rem; font-weight: 600; color: #b45309; background: #fffbeb; border: 1px solid #f59e0b; border-radius: 999px; padding: 0.14rem 0.58rem; }
-    .preflight-ok { font-size: 0.78rem; font-weight: 600; color: #15803d; background: #f0fdf4; border: 1px solid #22c55e; border-radius: 999px; padding: 0.14rem 0.58rem; }
+    .panel { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 1.1rem 1.15rem; box-shadow: 0 1px 2px rgba(15,23,42,0.04), 0 4px 16px rgba(15,23,42,0.03); }
+    .panel h2 { margin: 0 0 0.85rem; font-size: 0.96rem; font-weight: 700; letter-spacing: -0.015em; }
+    .meta-pill { font-size: 0.76rem; font-weight: 600; color: var(--muted); background: #f4f4f2; border: 1px solid var(--border); border-radius: 999px; padding: 0.14rem 0.58rem; }
+    .preflight-warn { font-size: 0.76rem; font-weight: 600; color: #b45309; background: #fffbeb; border: 1px solid #f59e0b; border-radius: 999px; padding: 0.14rem 0.58rem; }
+    .preflight-ok { font-size: 0.76rem; font-weight: 600; color: #15803d; background: #f0fdf4; border: 1px solid #22c55e; border-radius: 999px; padding: 0.14rem 0.58rem; }
     .pedagogy-row { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.6rem; }
-    .pedagogy-row button { min-height: 30px; padding: 0 0.6rem; font-size: 0.8rem; }
+    .pedagogy-row button { min-height: 29px; padding: 0 0.6rem; font-size: 0.78rem; border-radius: 999px; }
     .q-summary { font-size: 0.8rem; color: var(--muted); margin-top: -0.2rem; }
     .q-body[hidden] { display: none !important; }
     .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; }
     @media (max-width: 560px) { .grid2 { grid-template-columns: 1fr; } }
-    label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.84rem; font-weight: 600; color: var(--fg); }
-    label.inline { flex-direction: row; align-items: center; gap: 0.45rem; font-weight: 500; cursor: pointer; }
-    input[type="text"], input[type="number"], select, textarea { width: 100%; padding: 0.45rem 0.6rem; border: 1px solid var(--border); border-radius: 8px; font: inherit; font-weight: 400; background: #fff; color: var(--fg); }
-    textarea { min-height: 62px; resize: vertical; }
-    .checks { display: flex; flex-wrap: wrap; gap: 0.75rem 1.1rem; margin: 0.75rem 0; }
+    label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.8rem; font-weight: 600; color: var(--fg); }
+    label.inline { flex-direction: row; align-items: center; gap: 0.42rem; font-weight: 500; font-size: 0.82rem; cursor: pointer; }
+    input[type="text"], input[type="number"], select, textarea { width: 100%; padding: 0.45rem 0.62rem; border: 1px solid var(--border-strong); border-radius: 9px; font: inherit; font-size: 0.86rem; font-weight: 400; background: #fff; color: var(--fg); }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(17,24,39,0.08); }
+    textarea { min-height: 60px; resize: vertical; }
+    .checks { display: flex; flex-wrap: wrap; gap: 0.55rem 1rem; margin: 0.8rem 0; padding: 0.65rem 0.75rem; background: #fafaf9; border: 1px solid var(--border); border-radius: 10px; }
     .q-list { display: flex; flex-direction: column; gap: 0.75rem; margin-top: 0.85rem; }
-    .q-card { border: 1px solid var(--border); border-radius: 10px; padding: 0.8rem; background: #fcfcfd; display: flex; flex-direction: column; gap: 0.55rem; }
+    .q-card { border: 1px solid var(--border); border-radius: 12px; padding: 0.85rem; background: #fafaf9; display: flex; flex-direction: column; gap: 0.55rem; }
     .q-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-    .q-head strong { font-size: 0.92rem; }
-    .q-btns { display: flex; gap: 0.3rem; }
-    .q-btns button { min-height: 30px; padding: 0 0.5rem; font-size: 0.8rem; }
-    .preview-wrap { position: sticky; top: 1rem; }
+    .q-head strong { font-size: 0.88rem; }
+    .q-btns { display: flex; gap: 0.25rem; }
+    .q-btns button { min-height: 28px; padding: 0 0.48rem; font-size: 0.78rem; }
+    .preview-wrap { position: sticky; top: 4.6rem; }
     .preview-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.6rem; }
-    .vp-bar { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
-    .vp-bar button { min-height: 30px; padding: 0 0.55rem; font-size: 0.8rem; }
-    .preview-stage { display: flex; justify-content: center; background: #f1f5f9; border: 1px solid var(--border); border-radius: 10px; padding: 0.5rem; overflow: auto; }
-    iframe { width: 100%; max-width: 100%; height: 74vh; min-height: 520px; border: 1px solid var(--border); border-radius: 8px; background: #fff; transition: width 150ms ease; }
-    .toast { font-size: 0.84rem; color: #15803d; font-weight: 600; min-height: 1.25em; }
+    .vp-bar { display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; }
+    .vp-bar button { min-height: 28px; padding: 0 0.52rem; font-size: 0.78rem; }
+    .preview-stage { display: flex; justify-content: center; background: #ebece9; border: 1px solid var(--border); border-radius: 12px; padding: 0.65rem; overflow: auto; }
+    iframe { width: 100%; max-width: 100%; height: 74vh; min-height: 520px; border: 1px solid var(--border-strong); border-radius: 10px; background: #fff; box-shadow: 0 8px 28px rgba(15,23,42,0.08); transition: width 160ms ease; }
+    .toast { font-size: 0.82rem; color: #15803d; font-weight: 600; min-height: 1.2em; }
   </style>
 </head>
 <body>
   <header>
     <div>
-      <h1>pen-sheet Worksheet Studio</h1>
-      <p>Build a zero-dependency handwritten exam or study sheet in 60 seconds — ready for Onyx Boox, iPad, Surface, or any browser.</p>
+      <h1>pen-sheet Studio</h1>
+      <p>No-code stylus exam &amp; worksheet builder for Onyx Boox, iPad, Surface, and desktop.</p>
     </div>
     <div class="top-actions">
       <a class="btn ghost" href="../index.html">← Live Demo</a>
       <select id="sel-preset" class="btn ghost" aria-label="Load starter template" style="font-weight:500">
-        <option value="">✨ Load Template…</option>
+        <option value="">Templates…</option>
         <option value="linalg">Linear Algebra Checkpoint</option>
         <option value="algos">Algorithms Midterm (25 min)</option>
         <option value="calc">Calculus &amp; Physics Practice</option>
         <option value="german">German Dictation &amp; Writing</option>
       </select>
-      <button type="button" class="ghost" id="btn-reset" title="Reset Studio draft back to starter worksheet">↺ Reset</button>
-      <button type="button" class="ghost" id="btn-import">📂 Import .html</button>
+      <button type="button" class="ghost" id="btn-reset" title="Reset Studio draft back to starter worksheet">Reset</button>
+      <button type="button" class="ghost" id="btn-import">Import .html</button>
       <input type="file" id="file-import" accept=".html,text/html" hidden>
-      <button type="button" class="ghost" id="btn-key">🗝 Answer Key (.md)</button>
-      <button type="button" class="ghost" id="btn-share">🔗 Share Link</button>
-      <button type="button" class="ghost" id="btn-ai">🤖 Copy AI Prompt</button>
-      <button type="button" class="ghost" id="btn-copy">📋 Copy HTML</button>
-      <button type="button" class="primary" id="btn-download">⬇ Download .html</button>
+      <button type="button" class="ghost" id="btn-key">Answer Key (.md)</button>
+      <button type="button" class="ghost" id="btn-share">Share Link</button>
+      <button type="button" class="ghost" id="btn-ai">AI Prompt</button>
+      <button type="button" class="ghost" id="btn-copy">Copy HTML</button>
+      <button type="button" class="primary" id="btn-download">Download .html</button>
     </div>
   </header>
 
