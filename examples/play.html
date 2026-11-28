@@ -111,12 +111,15 @@
         if (q.hint) pen.setAttribute("hint", String(q.hint));
         if (q.solution) pen.setAttribute("solution", String(q.solution));
         if (q.say) pen.setAttribute("say", String(q.say));
+        if (q.vary) pen.setAttribute("vary", String(q.vary));
         if (spec.conf) pen.setAttribute("confidence", "");
         const svg = SVG_TEMPLATES[q.svg] || (q.customSvg ? sanitizeSvg(q.customSvg) : null);
         if (svg) {
           pen.innerHTML = svg;
         } else {
           pen.setAttribute("paper", ["grid", "dots", "ruled", "blank"].includes(q.paper) ? q.paper : "ruled");
+          if (q.problem) pen.setAttribute("problem", String(q.problem));
+          if (["column", "division"].includes(q.problemLayout)) pen.setAttribute("problem-layout", q.problemLayout);
           pen.setAttribute("height", String(Math.max(200, Math.min(900, Number(q.height) || 400))));
         }
         sec.append(pen);

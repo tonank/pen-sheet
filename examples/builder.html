@@ -133,6 +133,7 @@
         <button type="button" class="ghost" data-starter="mistake">+ 🔍 Find the Mistake</button>
         <button type="button" class="ghost" data-starter="worked">+ 🧩 Faded Worked Example</button>
         <button type="button" class="ghost" data-starter="diagram">+ 📐 Draw on Diagram</button>
+        <button type="button" class="ghost" data-starter="varied">+ 🎲 Fresh-numbers drill</button>
       </div>
       <div id="paste-box" hidden style="margin-top:0.65rem;padding:0.75rem;border:1px solid var(--border);border-radius:10px;background:#f8fafc">
         <label>Paste a numbered Markdown or plain-text quiz (supports <code>[4 pts]</code>, <code>Rubric:</code>, <code>Hint:</code>, <code>Solution:</code>, <code>Say:</code>)
@@ -335,6 +336,9 @@
           q.hint && !closedBook ? `hint="${escAttr(q.hint)}"` : "",
           q.solution && !closedBook ? `solution="${escAttr(q.solution)}"` : "",
           q.say ? `say="${escAttr(q.say)}"` : "",
+          q.vary?.trim() ? `vary="${escAttr(q.vary.trim())}"` : "",
+          q.problem?.trim() && !svg ? `problem="${escAttr(q.problem.trim())}"` : "",
+          q.problem?.trim() && !svg && q.problemLayout && q.problemLayout !== "text" ? `problem-layout="${escAttr(q.problemLayout)}"` : "",
           !svg ? `paper="${escAttr(q.paper)}"` : "",
           !svg ? `height="${Number(q.height) || 400}"` : "",
           conf ? "confidence" : "",
@@ -443,6 +447,17 @@ ${sections}
             <label>Short label <input type="text" data-k="label" value="${escAttr(q.label)}"></label>
           </div>
           <label>Prompt / Instructions <textarea data-k="prompt">${escHtml(q.prompt)}</textarea></label>
+          <div class="grid2">
+            <label>Printed in the writing space (optional) <input type="text" data-k="problem" value="${escAttr(q.problem || "")}" placeholder="e.g. 347 + 285, or a short word problem"></label>
+            <label>Print as
+              <select data-k="problemLayout">
+                <option value="text" ${!q.problemLayout || q.problemLayout === "text" ? "selected" : ""}>Text on the lines</option>
+                <option value="column" ${q.problemLayout === "column" ? "selected" : ""}>Column sum (+ − ×)</option>
+                <option value="division" ${q.problemLayout === "division" ? "selected" : ""}>Long division (÷)</option>
+              </select>
+            </label>
+          </div>
+          <label>Fresh numbers each attempt (optional) <input type="text" data-k="vary" value="${escAttr(q.vary || "")}" placeholder="a=12..99; b=12..99  then write {a} and {b} (or {a+b}) in the prompt, printed problem, hint or solution"></label>
           <div class="grid2">
             <label>Paper
               <select data-k="paper">
@@ -695,6 +710,21 @@ ${sections}
         solution: "",
         svg: "tree",
       }),
+      varied: (n) => ({
+        heading: `${n}. Column addition`,
+        prompt: "Add the numbers in columns. Write each carry in the top row.",
+        label: "Column addition",
+        paper: "grid",
+        height: 200,
+        points: 2,
+        rubric: "Digits lined up by place value | Carries written | Correct sum",
+        hint: "Start with the ones column on the right.",
+        solution: "{a+b}",
+        svg: "none",
+        vary: "a=105..989; b=105..989",
+        problem: "{a} + {b}",
+        problemLayout: "column",
+      }),
     };
     document.querySelectorAll("[data-starter]").forEach((btn) => {
       btn.onclick = () => {
@@ -794,6 +824,9 @@ ${sections}
             hint: p.getAttribute("hint") || "",
             solution: p.getAttribute("solution") || "",
             say: p.getAttribute("say") || "",
+            vary: p.getAttribute("vary") || "",
+            problem: p.getAttribute("problem") || "",
+            problemLayout: p.getAttribute("problem-layout") || "text",
             svg: "none",
             customSvg: inlineSvg,
           };

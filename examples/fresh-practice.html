@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en" class="hwq-eink">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Written Methods Practice</title>
+  <style>
+    body { max-width: 820px; margin: 0 auto; padding: 0 1rem 3rem; font-family: system-ui, -apple-system, sans-serif; line-height: 1.55; background: #fff; color: #000; }
+    section { margin: 1.35rem 0; }
+    h2 { font-size: 1.06rem; margin: 0 0 0.3rem; }
+    p { margin: 0.25rem 0 0.5rem; }
+  </style>
+</head>
+<body>
+  <pen-toolbar></pen-toolbar>
+  <pen-header subtitle="Every problem is printed in its writing space. Fresh retake gives you new numbers." student-name></pen-header>
+
+  <section>
+    <h2>1. Column addition</h2>
+    <p>Add in columns. Write each carry in the top row.</p>
+    <pen-input
+      name="q1"
+      label="Column addition"
+      points="2"
+      vary="a=158..989; b=158..989"
+      problem="{a} + {b}"
+      problem-layout="column"
+      solution="{a+b}"
+      hint="Start with the ones column on the right."
+      paper="grid"
+      height="160"
+    ></pen-input>
+  </section>
+
+  <section>
+    <h2>2. Column subtraction</h2>
+    <p>Subtract in columns. Show where you exchange.</p>
+    <pen-input
+      name="q2"
+      label="Column subtraction"
+      points="2"
+      vary="a=402..900; b=118..399; (a % 10) < (b % 10)"
+      problem="{a} − {b}"
+      problem-layout="column"
+      solution="{a-b}"
+      hint="The ones digit on top is smaller, so exchange one ten first."
+      paper="grid"
+      height="160"
+    ></pen-input>
+  </section>
+
+  <section>
+    <h2>3. Long multiplication</h2>
+    <p>Multiply. Write both partial products, then add them.</p>
+    <pen-input
+      name="q3"
+      label="Long multiplication"
+      points="3"
+      vary="a=23..98; b=13..49; a % 10 != 0; b % 10 != 0"
+      problem="{a} × {b}"
+      problem-layout="column"
+      solution="{a*b} (partial products {a*(b%10)} and {a*(b-b%10)})"
+      rubric="Ones partial product | Tens partial product with a placeholder zero | Correct total"
+      paper="grid"
+      height="260"
+    ></pen-input>
+  </section>
+
+  <section>
+    <h2>4. Long division</h2>
+    <p>Divide. Write the quotient above the bracket.</p>
+    <pen-input
+      name="q4"
+      label="Long division"
+      points="3"
+      vary="d=3..9; q=24..97; n=d*q"
+      problem="{n} ÷ {d}"
+      problem-layout="division"
+      solution="{q}"
+      hint="How many times does {d} go into the first digits of {n}?"
+      paper="grid"
+      height="300"
+    ></pen-input>
+  </section>
+
+  <section>
+    <h2>5. Word problem</h2>
+    <pen-input
+      name="q5"
+      label="Change from a note"
+      points="3"
+      vary="who=Mia|Leo|Ana|Sam; n=3..8; p=2..6; note=20|50; n*p < note"
+      problem="{who} buys {n} notebooks at €{p} each and pays with a €{note} note. How much change does {who} get?"
+      solution="€{note - n*p} (the notebooks cost €{n*p})"
+      rubric="Total cost found | Subtraction from the note | Answer with units"
+      paper="ruled"
+      height="300"
+      confidence
+    ></pen-input>
+  </section>
+
+  <pen-submit prompt="Coach written methods. Check place value, carries and exchanges before the final answer.">Hand in for coaching</pen-submit>
+  <script src="../dist/pen-sheet.js"></script>
+</body>
+</html>
