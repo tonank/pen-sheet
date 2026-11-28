@@ -3226,7 +3226,7 @@ const t = tokens[i++];
 if (!t) throw new Error("end");
 if (t.num !== undefined) return () => t.num;
 if (t.op === "-") {
-const inner = primary();
+const inner = binary(BINARY["^"][0]); // -a^2 is -(a^2)
 return (v) => -inner(v);
 }
 if (t.op === "(") {
@@ -3237,7 +3237,7 @@ return inner;
 if (t.name !== undefined) {
 if (peek()?.op === "(") {
 const fn = FUNCS[t.name];
-if (!fn) throw new Error(t.name);
+if (!Object.hasOwn(FUNCS, t.name)) throw new Error(t.name);
 i++;
 const args = [];
 if (peek()?.op !== ")") {
@@ -3249,7 +3249,7 @@ return (v) => fn(...args.map((a) => a(v)));
 }
 names.add(t.name);
 return (v) => {
-if (!(t.name in v)) throw new Error(t.name);
+if (!Object.hasOwn(v, t.name)) throw new Error(t.name);
 return v[t.name];
 };
 }
@@ -3294,7 +3294,7 @@ const lo = Number(range[1]);
 const hi = Number(range[2]);
 const step = Number(range[3] ?? 1) || 1;
 vars.push({ name, range: [Math.min(lo, hi), Math.max(lo, hi), step] });
-} else if (body.includes("|")) {
+} else if (body.includes("|") && !body.includes("||")) {
 vars.push({ name, pick: body.split("|").map((s) => s.trim()).filter(Boolean).map((s) => (/^-?\d+(?:\.\d+)?$/.test(s) ? Number(s) : s)) });
 } else {
 const calc = compile(body);
@@ -3348,7 +3348,7 @@ if (!text || !text.includes("{")) return text;
 return text.replace(/\{([^{}]+)\}/g, (whole, expr) => {
 const names = new Set();
 const fn = compile(expr, names);
-if (!fn || !names.size || ![...names].every((n) => n in values)) return whole;
+if (!fn || !names.size || ![...names].every((n) => Object.hasOwn(values, n))) return whole;
 try {
 return show(fn(values));
 } catch {
@@ -3445,7 +3445,7 @@ const LAYOUTS = { column: columnLayout, division: divisionLayout };
 function problemFigure(src, layout = "text", room = 0) {
 const text = String(src ?? "").trim();
 if (!text) return null;
-return LAYOUTS[layout]?.(text, room) ?? textLayout(text, room);
+return (Object.hasOwn(LAYOUTS, layout) && LAYOUTS[layout](text, room)) || textLayout(text, room);
 }
 return { parseVary, rollVary, fillTemplate, problemFigure };
 })();
@@ -3727,6 +3727,7 @@ save();
 }
 for (const [attr, template] of el.varyTemplate.attrs) el.setAttribute(attr, fillTemplate(template, entry.values));
 for (const [node, template] of el.varyTemplate.texts) node.nodeValue = fillTemplate(template, entry.values);
+el.refreshVaried?.();
 return true;
 }
 function restoreVariants(data) {
@@ -5360,9 +5361,7 @@ document.documentElement.classList.add("pen-focus", "pen-task-pane");
 if (!wasOpen) {
 try {
 const state = history.state && typeof history.state === "object" ? history.state : {};
-// A reload keeps the pane's history entry but not the document behind the one before it: mark this entry as the page, so Back lands on it.
-if (state.penTaskPane) history.replaceState({ ...state, penTaskPane: false }, "");
-history.pushState({ ...state, penTaskPane: true }, "");
+if (!state.penTaskPane) history.pushState({ ...state, penTaskPane: true }, ""); // after a reload, the pane's entry is already the current one
 pushedTaskHistory = true;
 } catch {}
 }
@@ -6639,7 +6638,7 @@ const sayBar = sayText
 ? h(
 "div",
 { class: "pen-say-row" },
-h("button", { type: "button", class: "pen-sheet-btn pen-say-btn", onclick: () => speakText(sayText, sayLang) }, word("listen")),
+h("button", { type: "button", class: "pen-sheet-btn pen-say-btn", onclick: () => speakText(this.getAttribute("say")?.trim() || sayText, sayLang) }, word("listen")),
 )
 : null;
 const rubric = rubricOf(this);
@@ -6677,9 +6676,10 @@ rich(item, "pen-inline"),
 ),
 )
 : null;
+this.rubricBtns = rubricBar ? [...rubricBar.querySelectorAll(".pen-rubric-btn")] : null;
 const hintText = this.getAttribute("hint")?.trim();
 const hintBox = hintText
-? h("details", { class: "pen-hint-box" }, h("summary", {}, word("hintTitle")), richMarkdown(hintText, "pen-md"))
+? h("details", { class: "pen-hint-box" }, h("summary", {}, word("hintTitle")), (this.hintBody = richMarkdown(hintText, "pen-md")))
 : null;
 const allowLiveHint = this.hasAttribute("ai-hint") || Boolean(document.querySelector("pen-submit[ai-hints]"));
 const liveHintBox =
@@ -6736,7 +6736,7 @@ const box = h(
 "details",
 { class: "pen-selfcheck-box" },
 h("summary", {}, word("checkMyAnswer")),
-richMarkdown(solutionText, "pen-md"),
+(this.solutionBody = richMarkdown(solutionText, "pen-md")),
 h(
 "div",
 { class: "pen-selfcheck-marks", role: "group", "aria-label": "Self-check rating" },
@@ -6819,6 +6819,21 @@ this.pad.el,
 refreshTools();
 if (graded) showFeedback();
 if (restored) save(); // a save while detached may have omitted this field
+}
+// After a re-roll: the hint, answer, rubric and placeholder were built from the attributes applyVariant just re-filled.
+refreshVaried() {
+const swap = (key, attr) => {
+const text = this.getAttribute(attr)?.trim();
+if (!this[key] || !text) return;
+const next = richMarkdown(text, "pen-md");
+this[key].replaceWith(next);
+this[key] = next;
+};
+swap("hintBody", "hint");
+swap("solutionBody", "solution");
+const rubric = rubricOf(this);
+this.rubricBtns?.forEach((b, i) => rubric?.[i] !== undefined && b.replaceChildren(rich(rubric[i], "pen-inline")));
+if (this.pad) this.pad.el.dataset.emptyHint = this.getAttribute("placeholder") || word("writeHere");
 }
 disconnectedCallback() {
 queueMicrotask(() => {
@@ -7245,6 +7260,7 @@ enterTaskPane(at >= 0 ? at : 0);
 }
 // E-ink page-turn buttons (and arrow keys) move between questions; Page Down still scrolls first while a tall answer has more below.
 function onPageTurnKey(e) {
+if (e.defaultPrevented || menuOpen || navOpen || document.querySelector("#pen-ref-backdrop, #pen-scratch-backdrop, #pen-grader-backdrop")) return;
 const target = e.target;
 if (target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName ?? "")) return;
 const forward = e.key === "PageDown" || e.key === "ArrowRight";
