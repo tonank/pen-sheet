@@ -110,6 +110,8 @@ const MIN_POINT_DISTANCE = 0.8;
 const PALM_AREA = 1600; // css px²; touches larger than this are treated as a palm
 const PALM_GRACE_MS = 700; // ignore touches this long after the pen was last seen
 const HOLD_MS = 550; // draw and hold this long to straighten a line
+const SWIPE_PX = 90; // css px a finger must travel sideways to turn a question
+const SWIPE_MS = 700;
 const HOLD_RADIUS = 5; // paper units the pen may drift while "holding still"
 const SPACE_UNITS = 300; // paper added by "More space", or by writing on the last lines
 const GROW_MARGIN = 2 * LINE_GAP; // ink this close to the bottom of the paper adds more below (a quarter of a small one)
@@ -559,7 +561,7 @@ e.preventDefault();
 return;
 }
 if (!fingersDraw()) {
-this.active = { pointerId: e.pointerId, pointerType: e.pointerType, kind: "pan", lastY: e.clientY };
+this.active = { pointerId: e.pointerId, pointerType: e.pointerType, kind: "pan", lastY: e.clientY, x0: e.clientX, y0: e.clientY, t0: e.timeStamp };
 this.#capture(e.pointerId);
 return;
 }
@@ -829,7 +831,14 @@ if (!a || a.pointerId !== e.pointerId) return;
 if (a.kind === "draw") this.#finishStroke();
 else if (a.kind === "erase") this.#finishErase();
 else if (a.kind === "space") this.#finishSpace();
-else this.active = null;
+else {
+this.active = null;
+const dx = e.clientX - a.x0;
+// A quick sideways finger flick, as on an e-reader: the page decides whether it turns a question.
+if (a.kind === "pan" && e.type === "pointerup" && Math.abs(dx) > SWIPE_PX && Math.abs(dx) > 2 * Math.abs(e.clientY - a.y0) && e.timeStamp - a.t0 < SWIPE_MS) {
+this.el.dispatchEvent(new CustomEvent("scholar:swipe", { bubbles: true, detail: { forward: dx < 0 } }));
+}
+}
 }
 #cancel(e) {
 if (e.pointerType === "pen") {
@@ -7212,6 +7221,9 @@ refitTimer = setTimeout(() => {
 const group = focusGroups()[focusIndex];
 if (focusMode && group && !group.el.pad.active) fitTaskPad(group.el, group);
 }, 250);
+});
+document.addEventListener("scholar:swipe", (e) => {
+if (focusMode && !menuOpen && !navOpen) goToTask(focusIndex + (e.detail?.forward ? 1 : -1));
 });
 window.addEventListener("popstate", () => {
 if (focusMode) exitTaskPane({ fromPopState: true });
