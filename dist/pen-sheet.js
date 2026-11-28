@@ -3367,12 +3367,12 @@ return whole;
 }
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 // Widths from a fixed table, not the device's fonts: a Boox without Georgia must wrap a problem onto the same lines as the teacher's computer, or saved ink lands a line off.
-const NARROW = /[ilj.,;:!|'()[]fts]/;
+const NARROW = /[ilj.,;:!|'()[\]ft\s]/;
 const WIDE = /[MWmw@%—]/;
 function textWidth(s) {
 let em = 0;
 for (const ch of s) em += NARROW.test(ch) ? 0.3 : WIDE.test(ch) ? 0.86 : /[A-Z]/.test(ch) ? 0.68 : 0.52;
-return em * TEXT_SIZE * 0.96;
+return em * TEXT_SIZE * 1.07;
 }
 function wrap(line, width) {
 const out = [];
@@ -3394,7 +3394,21 @@ return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PAPER_WIDTH} ${h}
 const cellText = (ch, col, row) =>
 `<text x="${(col + 0.5) * CELL}" y="${(row + 1) * CELL - 12}" text-anchor="middle" font-family="${FONT}" font-size="${DIGIT_SIZE}" fill="${INK}">${esc(ch)}</text>`;
 const rule = (x0, x1, y) => `<line x1="${x0}" y1="${y}" x2="${x1}" y2="${y}" stroke="${INK}" stroke-width="3" stroke-linecap="round"/>`;
+const SUPER = { 0: "⁰", 1: "¹", 2: "²", 3: "³", 4: "⁴", 5: "⁵", 6: "⁶", 7: "⁷", 8: "⁸", 9: "⁹", "+": "⁺", "-": "⁻", "−": "⁻", "(": "⁽", ")": "⁾", n: "ⁿ", x: "ˣ", i: "ⁱ" };
+const SUB = { 0: "₀", 1: "₁", 2: "₂", 3: "₃", 4: "₄", 5: "₅", 6: "₆", 7: "₇", 8: "₈", 9: "₉", n: "ₙ", x: "ₓ", i: "ᵢ" };
+const lift = (s, map) => ([...s].every((c) => Object.hasOwn(map, c)) ? [...s].map((c) => map[c]).join("") : null);
+// Plain-text maths as it would be printed: x^2 → x², a_1 → a₁, sqrt → √, <= → ≤. Anything the small superscript set can't show stays as typed.
+function printable(text) {
+return text
+.replace(/\^\(([^()]{1,8})\)|\^([-+−]?[0-9nxi]{1,4})/g, (m, group, bare) => lift(group ?? bare, SUPER) ?? m)
+.replace(/_([0-9nxi]{1,3})/g, (m, s) => lift(s, SUB) ?? m)
+.replace(/\bsqrt\b\s*/g, "√")
+.replace(/<=/g, "≤")
+.replace(/>=/g, "≥")
+.replace(/!=/g, "≠");
+}
 function textLayout(src, room) {
+src = printable(src);
 const lines = src.split(/\r?\n|\\n/).flatMap((l) => wrap(l.trim(), PAPER_WIDTH - 2 * MARGIN));
 const body = lines
 .map((l, i) => `<text x="${MARGIN}" y="${(i + 2) * CELL - 13}" font-family="${FONT}" font-size="${TEXT_SIZE}" fill="${INK}">${esc(l)}</text>`)
