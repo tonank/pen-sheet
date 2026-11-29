@@ -5601,17 +5601,22 @@ h("div", { class: "pen-task-dots" }, ...dots),
 const lastNode = groups[focusIndex].nodes.at(-1);
 if (lastNode) lastNode.after(bar);
 }
-fitTaskPad(cur, groups[focusIndex]);
+fitTaskPad(cur);
 }
-// The pad in full screen fills what the screen has left below the prompt and above the bottom bar, so a question needs no scrolling (each scroll is a full e-ink refresh).
-function fitTaskPad(cur, group) {
+// The pad in full screen fills what the screen has left below the prompt and above the bottom bar (and the hand-in box on the last question), so a question needs no scrolling (each scroll is a full e-ink refresh).
+function fitTaskPad(cur) {
 if (cur.pad.figure) return;
-const bar = document.getElementById("pen-focus-bar");
-const last = bar ?? group.nodes.at(-1) ?? cur;
-const padH = cur.pad.el.getBoundingClientRect().height;
-const bottom = last.getBoundingClientRect().bottom + window.scrollY + (parseFloat(getComputedStyle(last).marginBottom) || 0) + (parseFloat(getComputedStyle(document.body).paddingBottom) || 0);
-const others = bottom - padH;
-cur.pad.setMinCssHeight(Math.max(320, Math.floor(window.innerHeight - others) - 2));
+let bottom = 0;
+for (const el of document.body.children) {
+if (!el.getClientRects().length) continue;
+const cs = getComputedStyle(el);
+if (cs.position === "fixed" || cs.position === "absolute") continue;
+bottom = Math.max(bottom, el.getBoundingClientRect().bottom + (parseFloat(cs.marginBottom) || 0));
+}
+const others = bottom + window.scrollY + (parseFloat(getComputedStyle(document.body).paddingBottom) || 0) - cur.pad.el.getBoundingClientRect().height;
+// A landscape phone has too little height for the usual 320px floor; keep at least 40% of the screen there.
+const floor = Math.min(320, Math.round(window.innerHeight * 0.4));
+cur.pad.setMinCssHeight(Math.max(floor, Math.floor(window.innerHeight - others) - 2));
 }
 const INK_COLORS = [
 ["#1f2937", "Black ink"],
@@ -7281,11 +7286,16 @@ if (!focusMode) return;
 clearTimeout(refitTimer);
 refitTimer = setTimeout(() => {
 const group = focusGroups()[focusIndex];
-if (focusMode && group && !group.el.pad.active) fitTaskPad(group.el, group);
+if (!focusMode || !group || group.el.pad.active) return;
+const topbar = document.getElementById("pen-task-topbar");
+if (topbar) document.documentElement.style.setProperty("--pen-task-top", `${topbar.offsetHeight}px`); // the bar rewraps on rotation
+fitTaskPad(group.el);
 }, 250);
 });
 document.addEventListener("scholar:swipe", (e) => {
-if (focusMode && !menuOpen && !navOpen) goToTask(focusIndex + (e.detail?.forward ? 1 : -1));
+// Only the question on screen turns; a swipe on the scratchpad or another overlay pad stays there.
+if (!focusMode || menuOpen || navOpen || !focusGroups()[focusIndex]?.el.contains(e.target)) return;
+goToTask(focusIndex + (e.detail?.forward ? 1 : -1));
 });
 window.addEventListener("popstate", () => {
 if (focusMode) exitTaskPane({ fromPopState: true });
