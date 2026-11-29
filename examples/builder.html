@@ -167,6 +167,8 @@
   </main>
 
   <script>
+    // The question's diagram, if any. A diagram replaces the printed problem in both the exported sheet and the answer key.
+    const figureSvg = (q) => SVG_TEMPLATES[q.svg]?.svg || (q.customSvg?.trim().startsWith("<svg") ? q.customSvg.trim() : "");
     const SVG_TEMPLATES = {
       none: { name: "No diagram (plain paper)", svg: "" },
       numberline: {
@@ -327,7 +329,7 @@
 
       const sections = questions.map((q, idx) => {
         const id = `q${idx + 1}`;
-        const svg = SVG_TEMPLATES[q.svg]?.svg || (q.customSvg?.trim().startsWith("<svg") ? q.customSvg.trim() : "");
+        const svg = figureSvg(q);
         const attrs = [
           `name="${id}"`,
           q.label ? `label="${escAttr(q.label)}"` : "",
@@ -655,7 +657,7 @@ ${sections}
       questions.forEach((q, idx) => {
         lines.push(`## ${q.heading || `${idx + 1}. Question`}${q.points ? ` (${q.points} pts)` : ""}`);
         if (q.prompt) lines.push(q.prompt);
-        if (q.problem?.trim()) lines.push(`- **Printed in the writing space${q.problemLayout && q.problemLayout !== "text" ? ` (${q.problemLayout})` : ""}:** ${q.problem.trim()}`);
+        if (q.problem?.trim() && !figureSvg(q)) lines.push(`- **Printed in the writing space${q.problemLayout && q.problemLayout !== "text" ? ` (${q.problemLayout})` : ""}:** ${q.problem.trim()}`);
         if (q.vary?.trim()) lines.push(`- **Numbers change for every student and retake:** \`${q.vary.trim()}\`. Each {…} below is a formula in those numbers; a student's actual numbers are printed on their pad and saved in their .pen.json backup.`);
         if (q.say) lines.push(`- **Dictation script:** ${q.say}`);
         if (q.rubric) lines.push(`- **Rubric:** ${q.rubric}`);

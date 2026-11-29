@@ -557,6 +557,7 @@ const now = performance.now();
 if (penDown && now - lastPenActivity > 3000) penDown = false;
 const penNearby = penDown || now - lastPenActivity < PALM_GRACE_MS;
 if (palm || penNearby || this.active) {
+if (this.active?.kind === "pan") this.active.multi = true;
 e.preventDefault();
 return;
 }
@@ -633,6 +634,7 @@ return this.#down(e);
 if (a.kind === "pan") {
 this.scroller.scrollBy(0, a.lastY - e.clientY);
 a.lastY = e.clientY;
+a.dyMax = Math.max(a.dyMax ?? 0, Math.abs(e.clientY - a.y0));
 return;
 }
 if (a.kind === "space") {
@@ -835,8 +837,9 @@ else {
 this.active = null;
 const dx = e.clientX - a.x0;
 // A quick sideways finger flick, as on an e-reader: the page decides whether it turns a question.
-if (a.kind === "pan" && e.type === "pointerup" && Math.abs(dx) > SWIPE_PX && Math.abs(dx) > 2 * Math.abs(e.clientY - a.y0) && e.timeStamp - a.t0 < SWIPE_MS) {
-this.el.dispatchEvent(new CustomEvent("scholar:swipe", { bubbles: true, detail: { forward: dx < 0 } }));
+const dy = Math.max(a.dyMax ?? 0, Math.abs(e.clientY - a.y0));
+if (a.kind === "pan" && !a.multi && e.type === "pointerup" && Math.abs(dx) > SWIPE_PX && Math.abs(dx) > 2 * dy && e.timeStamp - a.t0 < SWIPE_MS) {
+this.el.dispatchEvent(new CustomEvent("scholar:swipe", { bubbles: true, detail: { forward: dx < 0, startedAt: a.t0 } }));
 }
 }
 }
@@ -3371,13 +3374,30 @@ const NARROW = /[ilj.,;:!|'()[\]ft\s]/;
 const WIDE = /[MWmw@%—]/;
 function textWidth(s) {
 let em = 0;
-for (const ch of s) em += NARROW.test(ch) ? 0.3 : WIDE.test(ch) ? 0.86 : /[A-Z]/.test(ch) ? 0.68 : 0.52;
+for (const ch of s) {
+const code = ch.codePointAt(0);
+em += NARROW.test(ch) ? 0.3 : WIDE.test(ch) ? 0.86 : /[A-ZΑ-Ω]/.test(ch) ? 0.68 : code >= 0x2e80 ? 1 : code >= 0x2190 ? 0.86 : 0.52;
+}
 return em * TEXT_SIZE * 1.07;
+}
+// A word wider than the line (CJK has no spaces, nor does "12345678+87654321=") breaks between characters.
+function splitLong(word, width) {
+if (textWidth(word) <= width) return [word];
+const parts = [];
+let cur = "";
+for (const ch of word) {
+if (cur && textWidth(cur + ch) > width) {
+parts.push(cur);
+cur = ch;
+} else cur += ch;
+}
+parts.push(cur);
+return parts;
 }
 function wrap(line, width) {
 const out = [];
 let cur = "";
-for (const word of line.split(/\s+/).filter(Boolean)) {
+for (const word of line.split(/\s+/).filter(Boolean).flatMap((w) => splitLong(w, width))) {
 const next = cur ? `${cur} ${word}` : word;
 if (cur && textWidth(next) > width) {
 out.push(cur);
@@ -3400,8 +3420,8 @@ const lift = (s, map) => ([...s].every((c) => Object.hasOwn(map, c)) ? [...s].ma
 // Plain-text maths as it would be printed: x^2 → x², a_1 → a₁, sqrt → √, <= → ≤. Anything the small superscript set can't show stays as typed.
 function printable(text) {
 return text
-.replace(/\^\(([^()]{1,8})\)|\^([-+−]?[0-9nxi]{1,4})/g, (m, group, bare) => lift(group ?? bare, SUPER) ?? m)
-.replace(/_([0-9nxi]{1,3})/g, (m, s) => lift(s, SUB) ?? m)
+.replace(/\^\(([^()]{1,8})\)|\^([-+−]?(?:[0-9]{1,4}(?![0-9])|[nxi](?![A-Za-z0-9])))/g, (m, group, bare) => lift(group ?? bare, SUPER) ?? m)
+.replace(/_([0-9]{1,3}(?![0-9])|[nxi](?![A-Za-z0-9]))/g, (m, s) => lift(s, SUB) ?? m)
 .replace(/\bsqrt\b\s*/g, "√")
 .replace(/<=/g, "≤")
 .replace(/>=/g, "≥")
@@ -3466,8 +3486,24 @@ return { svg: svgDoc(height, room, body.join("")), height, text: `${dividend} ÷
 }
 const FRACTION_TOKEN = /\s*(?:(\d+)\s*\/\s*(\d+)|(\d+)|([-+−×*·÷:=]))/y;
 const FRACTION_OPS = { "-": "−", "−": "−", "+": "+", "×": "×", "*": "×", "·": "×", "÷": "÷", ":": "÷", "=": "=" };
+// operand (sign operand)* with an optional closing "="; a whole number right before a fraction is one mixed number.
+function wellFormed(parts) {
+let wantOperand = true;
+for (let i = 0; i < parts.length; i++) {
+const p = parts[i];
+if (wantOperand) {
+if (p.op) return false;
+if (p.whole !== undefined && parts[i + 1]?.num !== undefined) i++;
+wantOperand = false;
+} else if (!p.op) return false;
+else if (p.op === "=") return i === parts.length - 1;
+else wantOperand = true;
+}
+return !wantOperand;
+}
 // "3/4 + 1/6", "2 1/3 − 5/6 =", "7/8 ÷ 2": fractions stacked over a bar on the ruled line, whole numbers and signs level with the bar.
 function fractionLayout(src, room) {
+src = src.replace(/=\s*\?\s*$/, "=");
 const parts = [];
 FRACTION_TOKEN.lastIndex = 0;
 while (FRACTION_TOKEN.lastIndex < src.length) {
@@ -3481,7 +3517,7 @@ if (m[1] !== undefined) parts.push({ num: m[1], den: m[2] });
 else if (m[3] !== undefined) parts.push({ whole: m[3] });
 else parts.push({ op: FRACTION_OPS[m[4]] });
 }
-if (!parts.some((p) => p.num !== undefined)) return null;
+if (!parts.some((p) => p.num !== undefined) || !wellFormed(parts)) return null;
 const body = [];
 const barY = 2 * CELL;
 const level = (ch, col) =>
@@ -5788,7 +5824,9 @@ anchor.scrollIntoView({ behavior, block: "start" });
 }
 // The task sentences a <pen-input vary> filled in, so notes name the numbers this student actually had.
 function variedTaskText(p) {
-return p.varyTemplate?.texts.map(([node]) => node.nodeValue.trim()).filter(Boolean).join(" ") || null;
+const texts = p.varyTemplate?.texts ?? [];
+const blocks = taskNodesFor(p).filter((n) => texts.some(([t]) => n.contains(t)));
+return blocks.map((n) => n.textContent.replace(/\s+/g, " ").trim()).filter(Boolean).join(" ") || null;
 }
 function fieldSummaries() {
 const pens = penInputs().map((p, idx) => ({
@@ -7277,8 +7315,10 @@ if (!customElements.get("pen-submit")) customElements.define("pen-submit", PenSu
 restoreControls(saved.typed);
 document.addEventListener("input", (e) => e.target.name && (maybeAutoStartTimer(), save(), refreshTools()));
 document.addEventListener("change", (e) => e.target.name && e.target.localName !== "pen-input" && (maybeAutoStartTimer(), save(), refreshTools()));
+let menusClosedAt = -1;
 document.addEventListener("pointerdown", (e) => {
 if ((menuOpen || navOpen) && !e.target?.closest?.("pen-toolbar")) {
+menusClosedAt = e.timeStamp;
 menuOpen = false;
 navOpen = false;
 refreshTools();
@@ -7288,9 +7328,13 @@ let refitTimer = 0;
 window.addEventListener("resize", () => {
 if (!focusMode) return;
 clearTimeout(refitTimer);
-refitTimer = setTimeout(() => {
+refitTimer = setTimeout(function refit() {
 const group = focusGroups()[focusIndex];
-if (!focusMode || !group || group.el.pad.active) return;
+if (!focusMode || !group) return;
+if (group.el.pad.active) {
+refitTimer = setTimeout(refit, 250);
+return;
+}
 const topbar = document.getElementById("pen-task-topbar");
 if (topbar) document.documentElement.style.setProperty("--pen-task-top", `${topbar.offsetHeight}px`); // the bar rewraps on rotation
 fitTaskPad(group.el);
@@ -7298,7 +7342,8 @@ fitTaskPad(group.el);
 });
 document.addEventListener("scholar:swipe", (e) => {
 // Only the question on screen turns; a swipe on the scratchpad or another overlay pad stays there.
-if (!focusMode || menuOpen || navOpen || !focusGroups()[focusIndex]?.el.contains(e.target)) return;
+if (!focusMode || menuOpen || navOpen || (e.detail?.startedAt ?? -1) <= menusClosedAt || !focusGroups()[focusIndex]?.el.contains(e.target)) return;
+if (document.querySelector("#pen-ref-backdrop, #pen-scratch-backdrop, #pen-grader-backdrop")) return;
 goToTask(focusIndex + (e.detail?.forward ? 1 : -1));
 });
 window.addEventListener("popstate", () => {
