@@ -1,15 +1,28 @@
 ---
 name: pen-sheet
-description: Build notebook-style stylus and e-ink interactive tests (<pen-toolbar>, <pen-input>, <pen-submit>) that anyone can answer with a pen on Onyx Boox, iPad, or Surface and submit for teacher feedback with red-pen marks on their handwriting. Use whenever the user asks to prepare a stylus/handwritten test or shareable worksheet URL.
+description: Build notebook-style stylus and e-ink interactive worksheets (<pen-toolbar>, <pen-input>, <pen-submit>) with real pressure-sensitive handwriting, native PDF/Notes round-trip, Socratic educational AI coaching, progressive-disclosure hints/solutions, red-pen markup, and interactive follow-up Q&A. Works across Claude Artifacts, ChatGPT, Gemini, Codex, Onyx Boox, iPad, and Surface. Use whenever someone asks for a handwritten test, practice sheet, study worksheet, diagram exercise, or shareable stylus page.
 ---
 
 # pen-sheet
 
-Build clean, notebook-style interactive worksheets that work on **Onyx Boox / e-ink tablets**, iPads, and Windows/Android stylus devices.
+Turn any topic into a **real handwritten learning sheet** — tuned for **Onyx Boox / e-ink tablets**, **iPad + Apple Pencil**, **Surface**, and desktop browsers, with **educational AI coaching** instead of sterile multiple-choice boxes.
 
-## 1. Write the worksheet HTML
+Writing by hand reveals *how* a learner thinks. `pen-sheet` gives you three zero-dependency Web Components (`<pen-toolbar>`, `<pen-input>`, `<pen-submit>`) that handle pressure ink, palm rejection, scribble-to-erase, draw-on-SVG diagrams, native PDF/Notes export + re-upload, red-pen markup, and live Socratic coaching.
 
-Include `<pen-toolbar>` for a single sticky notebook bar, one `<pen-input>` per handwritten answer, and `<pen-submit>` at the bottom. Add `class="hwq-eink"` on `<html>` when the student uses an e-ink tablet (pure black-on-white, batched fast-draw ink, no animations or ghosting).
+## 1. Design worksheets that genuinely teach
+
+Before writing HTML, design prompts where **handwriting pays off**:
+- **Show working & proofs** (`paper="grid"` or `"blank"`, `height="420"`–`600`): math derivations, algorithm traces, chemical equations, free-body diagrams.
+- **Draw directly on a figure**: place an inline `<svg viewBox="...">` inside `<pen-input>` — students plot curves, label anatomy, trace trees/heaps, or fill in DP tables directly on the diagram.
+- **High-leverage learning formats**:
+  - *Find the mistake*: show a flawed solution built on a common misconception; ask the student to circle the wrong step, explain why it fails, and fix it.
+  - *Faded worked examples*: show steps 1–2 and leave step 3 blank before giving a full problem.
+  - *Compare two methods*: put two solutions side by side and ask when each wins.
+  - *Teach a classmate*: "Explain *why* this works to someone who missed class."
+  - *Brain dump*: a big blank canvas to write everything recalled from memory before reviewing.
+- **Keep answer keys out of the HTML** — the source is visible to the student.
+
+## 2. Write the worksheet HTML
 
 ```html
 <!doctype html>
@@ -17,54 +30,131 @@ Include `<pen-toolbar>` for a single sticky notebook bar, one `<pen-input>` per 
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Linear Equations Check</title>
+  <title>Algorithms & Recurrences Practice</title>
 </head>
 <body>
   <pen-toolbar></pen-toolbar>
-  <h1>Linear Equations Check</h1>
+  <h1>Algorithms & Recurrences Practice</h1>
 
-  <p>1. Solve 3(x - 4) = 15 and show your steps:</p>
-  <pen-input name="q1" label="Solve 3(x - 4) = 15" paper="grid" height="420"></pen-input>
+  <h2>1. Trace Merge Sort on [7, 2, 9, 4]</h2>
+  <p>Draw the split-and-merge tree and state the time complexity.</p>
+  <pen-input name="q1" label="Merge Sort trace" paper="grid" height="440"></pen-input>
 
-  <p>2. Label the midpoint on the segment:</p>
-  <pen-input name="q2" label="Midpoint"><svg viewBox="0 0 400 120">...</svg></pen-input>
+  <h2>2. Fill in the DP table</h2>
+  <p>Coins {1, 3, 4}: write the minimum coins for each target sum.</p>
+  <pen-input name="q2" label="Coin Change DP table">
+    <svg viewBox="0 0 640 160" xmlns="http://www.w3.org/2000/svg">
+      <!-- Clean black-on-white diagram/table SVG -->
+    </svg>
+  </pen-input>
 
-  <pen-submit agent="Teacher">Ready — grade my test</pen-submit>
-  <!-- Works over HTTPS on any hosted page (or swap for npm CDN once published) -->
+  <pen-submit>Hand in for coaching</pen-submit>
   <script src="https://cdn.jsdelivr.net/gh/tonank/pen-sheet@main/dist/pen-sheet.js"></script>
 </body>
 </html>
 ```
 
-Attributes on `<pen-input>`:
-- `name` (required): stable field id for saving and grading.
-- `paper`: `"ruled"` (default), `"grid"`, or `"blank"`.
-- `height`: paper height in units (paper width is always `1000`; `300`–`500` is a comfortable box, auto-grows when writing near the bottom).
-- An inline `<svg viewBox="...">` inside `<pen-input>` becomes the drawable diagram background.
+### Component attributes
 
-## 2. Choose how grading connects (Dedicated Server Modes)
+- **`<pen-header>`** (optional zero-boilerplate exam cover strip):
+  - Automatically renders the title (`title="..."` or `<title>`), `subtitle="..."`, live metadata chips (`3 questions`, `10 pts`, `⏱ 15 min`, plus `🔒 Exam mode` when `exam` is active), a **`↔ Full width`** expand toggle (`Alt+W`, or add `wide` on `<pen-header>` / `class="pen-wide"` on `<html>` to start full-width by default), a **`Full screen`** toggle (one question at a time for zero e-ink scroll ghosting), and an optional `student-name` input (persisted across reloads, automatically stamped into exported PDFs and Markdown Study Notes, never treated as a graded question). Also applies clean, low-specificity editorial page typography so you don't even need a `<style>` block.
+- **`<pen-reference title="Formula Sheet">...</pen-reference>`** (optional exam reference / formula drawer):
+  - Keeps formulas, theorems, constants, or grammar tables tucked inside a crisp slide-over drawer accessible on **every question (including Full screen)** via a `📐` button in `<pen-header>`, `⚙`, or `Alt+R`. Supports raw HTML or Markdown + `$math$`.
+- **`<pen-toolbar>`**:
+  - Compact floating rail (dockable to **right or left** via `⚙`) with live **Question Navigator** (`2/6` progress bar, total points, **proportional time budgets** like `4p · ~10m` when `timer` and `points` are set, flag & verdict indicators, and 1-tap `Next flagged / unanswered / to review →` jump), whisper-quiet top exam progress hairline, live **Exam Timer pill** (when `timer="N"` is set, auto-starts gently on the first pen stroke!), Pen (with live active ink color dot) / Eraser / Undo / Redo, and compact sectioned `⚙` menu (Writing: ink colors, nib sizes, paper switcher including **Ruled / Grid / Dots / Blank**, **`↕ Make room`** to drag existing handwriting downward and insert a missed step, **📝 Scratchpad**, Clear; Display: E-ink, Dark mode with semantic verdict accents, **Full screen**, **Aa Easy read**, Left/Right rail, Finger-scroll; Exam & Share: Timer, Download PDF, Copy for AI, **💾 Save / 📂 Load `.pen.json`**, **🖍 Teacher review** with click-to-place red-pen stamps + optional margin notes + clickable rubric checkboxes + student `.pen.json` loader, Grader setup).
+  - `timer`: optional exam countdown in minutes (e.g. `<pen-toolbar timer="30">` pre-loads a 30:00 countdown that starts automatically on first writing; omit for an optional count-up stopwatch). Elapsed time (overall and per-question) is automatically captured on hand-in and shown in the post-exam scorecard and Study Notes.
+  - `exam`: optional boolean attribute (on `<pen-toolbar>` or `<pen-submit>`) enabling formal **Exam Mode** — displays a `🔒 Exam mode` cover chip and automatically hides offline hints, self-check solutions, live AI nudges, Copy-for-AI, and Teacher review while keeping stylus tools, timer, `<pen-reference>` formula sheets, and Full screen active.
+- **`<pen-input>`**:
+  - `name` (required): stable id used for autosave, PDF box tagging, and grading.
+  - `label`: human-readable title shown in the Question Navigator, Answer Sheets, Study Notes, and sent to the grader.
+  - `points`: optional point weight (e.g. `points="4"` displays a crisp `4 pts` pill, sums into total exam points, renders `[4 pts]` + `Score: ___ / N` in exported PDFs, and scores earned points in the post-exam review bar).
+  - `rubric`: optional grading criteria separated by `|` or `;` (e.g. `rubric="State base case | Prove inductive step | Conclude"`). Shown upfront as **interactive self-checkable checklist chips** (`☐` → `☑`) above the pad so students verify their own steps before handing in; student ticks are sent to the AI coach, and graded results tick (`✓`) met criteria!
+  - `hint`: optional progressive hint hidden inside a collapsed **💡 Need a hint?** disclosure below the pad (supports Markdown + `$math$`, works 100% offline, hidden in print). Omit on closed-book exams.
+  - `solution`: optional offline self-check model solution (use **ONLY** on self-study practice sheets, never on closed-book graded exams!). Renders a collapsed **📖 Check my answer** disclosure with `✓ Got it / ◐ Almost / ✗ Review again` self-rating chips that feed directly into the offline Self-Check Summary strip, Question Navigator, Study Notes, and `⚡ Practice weak spots` — 100% offline with zero API key.
+  - `say` / `say-lang`: optional dictation phrase read aloud via **🔊 Listen** (Web Speech API, never shown in text — ideal for language listening & spelling drills).
+  - `confidence`: boolean attribute (or set `confidence` on `<pen-submit>` to enable on all pads) adding quiet `Guess / Unsure / Sure` calibration chips below the pad. Sent to the grader to highlight **confident mistakes** (the highest-value learning moments) and surfaced in the post-exam review bar.
+  - `placeholder`: optional custom empty-canvas prompt (defaults to `"Write here…"`).
+  - `paper`: `"ruled"` (default), `"grid"`, `"dots"` (bullet/dot grid for math, notes, and sketches), or `"blank"`.
+  - `height`: paper height in units (width is always `1000`; `360`–`550` is comfortable and auto-grows as you write near the bottom).
+  - An inline `<svg viewBox="...">` inside `<pen-input>` becomes the drawable diagram background.
+  - `problem`: a problem printed at the top of the writing space, so the student works directly under it as on a paper worksheet. It is part of the handwriting image the tutor grades, and it prints in Download PDF. Plain text, no `$math$`: write `x^2`, `x^(n+1)`, `a_1`, `sqrt(16)`, `<=`, `>=`, `!=` and the pad prints `x²`, `xⁿ⁺¹`, `a₁`, `√(16)`, `≤`, `≥`, `≠`. An exponent of up to 4 digits, a subscript of up to 3 digits, or a single `n`, `x` or `i` prints raised or lowered. Anything longer, such as `v_init`, stays as typed.
+  - `problem-layout`: how `problem` is printed. `"text"` (default) wraps it on the ruled lines. `"column"` stacks `347 + 285`, `502 − 178`, `27 × 34` or `12.5 + 3.75 + 8` with digits and decimal points in grid columns, a carry row and a rule. `"division"` draws the long-division bracket for `852 ÷ 4`. `"fraction"` stacks `3/4 + 1/6 =` or `2 1/3 − 5/6 =` over fraction bars, with whole numbers and signs level with the bars. A closing `= ?` prints as `=`. Input that is not number, sign, number (such as `3/4 + x`) prints as text. Use `paper="grid"` with column and division layouts.
+  - `vary`: random values for this question, rolled once per attempt. Entries are separated by `;`: a range `a=2..9`, a stepped range `p=5..50 by 5`, a pick `who=Mia|Leo|Ana`, a value from earlier ones `c=a*b+3`, and a rule every roll keeps, such as `a != b`. Write `{a}`, `{a*b}` or `{round(a/b, 2)}` in the task text and in `problem`, `label`, `hint`, `solution`, `say`, `placeholder` and `rubric`. The values stay the same across reloads and in `.pen.json` backups. **`🧹 Fresh retake`** rolls new ones, and **`↻ Retry missed`** keeps them. Braces that name no `vary` value, such as `$rac{1}{2}$`, stay as written. Functions: `abs`, `round`, `floor`, `ceil`, `sqrt`, `min`, `max`, `gcd`, `lcm`.
+  - Built-in corner actions: **`⚑` Flag for review** (persisted across reloads, surfaced in the Question Navigator, readiness pill, pre-submit exam guard, and post-exam `⚑ Flagged` filter), **`📌` Pin task**, **`⤢ Full screen`** task pane (opens that question on a full-width desk. The top bar has **`← All questions`**, live points and timer, `Hide prompt`, and `‹ Prev / Next ›`. The bottom bar has a numbered jump strip where filled numbers are answered. E-ink page-turn buttons (`Page Down` / `Page Up`), the arrow keys and a sideways finger swipe on the pad move between questions. The pad fills the screen, so a question needs no scrolling. `Esc` and the Android Back gesture return to all questions, and a reload reopens the same question), and **`+` More room**.
+- **`<pen-submit>`**:
+  - Built-in **pre-submit exam guard**: if questions are unanswered or flagged, tapping Hand in opens a calm inline warning (`Jump to #N` or `Hand in anyway`) instead of locking the sheet prematurely.
+  - Built-in **post-exam review & spaced-repetition hub**: visual mastery score bar & percentage (`7.5 / 10 pts · 75%`), **per-question time spent** (`⏱ 3:12`), **attempt progression** across retries (`📈 60% → 90% (+30%)`), confident-mistake calibration alert, clickable question heat-map (`#1 ✓ #2 ◐ #3 ✗`), `All / Needs work / ⚑ Flagged` filters, **`👁 Hide/Show marks`** toggle, **`▶ Replay`** stroke-by-stroke handwriting playback on reviewed pads (hidden on e-ink & print), two-tier action hub (**`↻ Retry missed (N)`**, **`← Change my answers`**, **`🧹 Fresh retake`**, **`⚡ Practice weak spots`** + secondary export strip **`📝 Copy study notes`**, **`⬇ Save report (.md)`**, **`📤 Export graded (.pen.json)`**, **`🖨 Print / Save review`**), per-question **`💭 My takeaway`** reflection notes, and interactive follow-up tutor chat.
+  - `mode`: `"coach"` (**default** — open educational coaching with rich Markdown, custom badges, collapsible `nudge` & `solution`, and follow-up tutor chat), `"free"` (pure narrative Markdown teacher letter), or `"strict"` (classic 4-verdict `correct | partial | incorrect | blank` scoring).
+  - `prompt`: optional per-worksheet pedagogy or rubric instructions (e.g. `prompt="Use Socratic hints first; never reveal the final formula unless the student is completely stuck."`).
+  - `endpoint`: optional HTTPS grading server URL (or `<meta name="pen-endpoint">`).
+  - `agent`: optional tutor display name (`"Coach"`, `"Prof. Ada"`, etc.).
+- **E-ink & Dark mode**: add `class="hwq-eink"` on `<html>` for e-ink tablets (Onyx Boox, reMarkable, Supernote). Users can also toggle E-ink, Dark mode, Left/Right rail, Finger-scroll, Download PDF, Copy for AI, and Grader Setup from the floating `⚙` rail.
 
-- **Hosted HTTPS web artifact (Option A):** add `endpoint="https://your-grader.workers.dev/grade"` on `<pen-submit>` (or `<meta name="pen-endpoint" content="...">`). The server receives `{ content, submission }` and returns `{ summary, grades }` or `{ reply }`.
-- **Live local/Tailscale agent (Option B):** run `npx pen-sheet serve test.html --mode agent`, share the printed URL (or expose over HTTPS with `tailscale funnel 8765`), then grade with `npx pen-sheet wait test.html` and `npx pen-sheet reply test.html <id> reply.json`.
-- **Dedicated local API server:** run `npx pen-sheet serve test.html --mode api` with `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `OPENAI_API_KEY` set.
-- **Standalone / Claude Artifact (zero external scripts):** run `npx pen-sheet inline test.html -o standalone.html` so the runtime is embedded in one file.
+## 2b. Worksheet Design Blueprints (pick the right structure for the user's goal)
 
-## 3. Grading contract (Teacher feedback + red-pen marks)
+| Goal | Attributes & Structure to Use |
+|---|---|
+| **Exam Simulation / Midterm Prep** | `<pen-toolbar timer="30" exam>`, `<pen-header student-name>`, explicit `points="..."` on every `<pen-input>` (summing to a clean 10, 20, or 100), concise `rubric="..."` criteria on multi-step proofs/derivations, **no** `hint` or `solution` attributes, `<pen-submit mode="coach">` or `mode="strict"`. |
+| **Guided Practice / Homework** | Omit `timer`, use `paper="dots"` or `"grid"`, add progressive `hint="..."` on tricky questions (never give away the final number — nudge the first step), include `rubric="..."` for worked solutions, mix a faded worked example + a "Find the mistake" problem + a transfer problem. |
+| **Offline Self-Study Drill** | Include `solution="..."` (Markdown + `$math$`) on each `<pen-input>` so learners self-rate (`✓ Got it / ◐ Almost / ✗ Review again`) and get an offline Self-Check Summary + `⚡ Practice weak spots` prompt with zero API key. |
+| **Visual / Diagram Worksheet** | Embed clean inline `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 W H">` inside `<pen-input>`: pure `#000`/`#333` strokes (≥ 2px), legible `font-size >= 16`, generous whitespace for handwriting, and **never** draw the answer inside the SVG. |
+| **Fluency Drill / Fresh Practice** | Add `vary="a=12..99; b=12..99"` and print the problem in the pad with `problem="{a} + {b}" problem-layout="column" paper="grid"`. Every Fresh retake gives new numbers. Put the answer in `solution="{a+b}"` for offline self-checks. For word problems, vary names and amounts and keep the answer whole with a derived value or a rule: `vary="n=3..9; p=2..6; who=Mia|Leo; n*p < 50"`. |
+| **Language Learning Drill** | Set `<html lang="de" data-feedback-lang="en">` (or student's native language) so prompts stay in the target language while coaching explains grammar/accents/capitals in the learner's home language; use `paper="ruled"` and optional `say="..."` dictation. |
 
-Always transcribe the student's handwriting **verbatim before judging** (`readAs`, mistakes included, `[?]` if illegible). Return JSON:
+### Authoring Quality Checklist (avoid common pitfalls)
+- **Single-backslash LaTeX in HTML attributes:** write `hint="Use $\frac{d}{dx} \ln(u)$"` — never double-escape `\\frac` inside raw HTML attributes.
+- **Keep closed-book sheets spoiler-free:** never include `solution` or answer keys in HTML when creating a graded exam; use `exam` on `<pen-toolbar>` / `<pen-submit>`.
+- **Always include `xmlns="http://www.w3.org/2000/svg"` and `viewBox`** on inline `<svg>` diagrams so PDF & PNG exports render identically across Safari, Chrome, and Boox.
+
+## 2c. Authoring Checklist & Anti-Patterns (ship world-class sheets on the first try)
+
+- **Match paper to the thinking:** `paper="grid"` for algebra/tables/code traces, `paper="dots"` for geometry/sketches/trees, `paper="ruled"` for essays & language drills, `paper="blank"` for free-form diagrams/proofs.
+- **Keep diagrams clean & spoiler-free:** inline `<svg viewBox="...">` must use crisp high-contrast strokes (`#000` / `#333`, `stroke-width >= 2`), readable labels (`font-size >= 16`), generous writing margins, and **never** draw the answer inside the SVG.
+- **Never wrap `<pen-input>` inside `<label>`** — put each question in a `<section>` with an `<h2>`, optional `<p>`, and `<pen-input name="q1" label="...">` so Full-Screen Task Pane (`⤢ Full screen`), double-click heading expand, and print page-breaks work cleanly.
+- **Closed-book vs. self-study:** On graded/mock exams, add `exam` on `<pen-submit>` and omit `hint`/`solution`; on self-study practice sheets, add progressive `hint="..."` and offline `solution="..."` self-checks.
+
+## 3. Pedagogical freedom & educational grading
+
+By default (`mode="coach"`), **`pen-sheet` does not trap the AI in a rigid 4-verdict box**:
+- **Always transcribe handwriting verbatim first** (`readAs`, mistakes included, `[?]` if illegible) — never silently fix student errors while reading.
+- **Choose the assessment style that teaches best**: Socratic guiding questions, misconception refutation, step-by-step walkthroughs, mastery badges (`"Solid intuition — 1 edge case"`), numeric scores, or comments-only.
+- **Rich Markdown + Math**: headings, bullet/numbered steps, fenced code blocks, tables, blockquotes, `$math$`, and `$$display math$$` render natively with zero external dependencies.
+- **Progressive disclosure**: return `nudge` (shown collapsed as **💡 Hint / guiding question**) and `solution` (shown collapsed as **📖 Worked solution**) so students think before peeking.
+- **Interactive follow-up loop**: after feedback appears, students can ask follow-up questions or test a verbal fix directly under the feedback card.
+- **Free-form Markdown fallback**: if the model replies in plain Markdown prose (no JSON), `pen-sheet` renders it cleanly as a teacher coaching letter instead of erroring.
+- **Auto-batching (>4 images)**: multi-question sheets (5+ handwritten boxes or 5+ uploaded PNG pages) automatically transcribe in chunks of 4 on image-capped hosts like Claude Artifacts, then grade in one cohesive call.
+
+### Flexible JSON shape (optional — plain Markdown also works)
 
 ```json
 {
-  "summary": "2 of 2 solid — clean algebra steps!",
-  "grades": {
-    "q1": {
-      "verdict": "correct",
-      "readAs": "3(x-4)=15 -> x-4=5 -> x=9",
-      "comment": "Dividing both sides by 3 first kept the numbers simple.",
+  "questions": [
+    {
+      "id": "q1",
+      "readAs": "split [7,2],[9,4] -> [2,7],[4,9] -> [2,4,7,9]; O(n^2)",
+      "badge": "Great trace — check complexity",
+      "verdict": "partial",
+      "feedback": "Your split-and-merge tree is **completely accurate**! Every merge step preserves sorted order.\n\nFor the complexity, count how many **levels** the tree has when you halve $n$ each time, and how much work happens across each level.",
+      "nudge": "If $n = 8$, how many times can you divide by 2 before reaching size 1? Now multiply that by the $O(n)$ merge work per level.",
+      "solution": "There are $\\log_2 n$ levels and $O(n)$ work per level, giving $O(n \\log n)$ total time.",
+      "nextTime": "Draw a quick level-by-level work table (level count × work per level) for divide-and-conquer recurrences.",
       "marks": [
-        { "image": "q1", "kind": "tick", "x": 0.78, "y": 0.65, "w": 0.14, "h": 0.22, "note": "Nice step!" }
+        { "image": "q1", "kind": "tick", "x": 0.12, "y": 0.15, "w": 0.55, "h": 0.50, "note": "Clean tree!" },
+        { "image": "q1", "kind": "circle", "x": 0.68, "y": 0.72, "w": 0.24, "h": 0.18, "note": "Recheck bound" }
       ]
     }
-  }
+  ],
+  "summary": "You clearly understand the mechanics of Merge Sort. Focus next on linking **recursion tree depth** to the $\\log n$ factor."
 }
 ```
+
+## 4. Works across every AI platform & workflow
+
+| Platform / Workflow | How to deliver & grade |
+|---|---|
+| **Claude Artifacts** | Inline the runtime (`npx pen-sheet inline sheet.html -o artifact.html` or `python scripts/inline_pen.py`). Grades in-page automatically with >4-image auto-batching. |
+| **ChatGPT / Gemini (zero-backend BYOK)** | Open the HTML file directly or host on GitHub Pages. Tap **⚙ → 🤖 Grader setup** to paste an OpenAI, Gemini, or Anthropic API key (stored only in browser `localStorage`) — live grading + follow-up chat with no server. |
+| **ChatGPT / Gemini (chat copy-paste)** | Tap **📋 Copy for AI** on any worksheet (even inside a Claude Artifact!) to copy the combined Answer Sheet PNG + coaching prompt and paste straight into ChatGPT or Gemini. See `examples/chatgpt-instructions.md` for a ready-to-paste Custom GPT / Project prompt. |
+| **Coding Agent (Claude Code / Codex)** | Run `npx pen-sheet serve sheet.html --mode agent` (optionally expose over HTTPS via `tailscale funnel 8765`), then grade with `npx pen-sheet wait` and `npx pen-sheet reply`. |
+| **Native PDF / Notes Round-Trip** | Tap **📄 Download PDF** to export an A4 worksheet PDF, write in Boox NeoReader/Notes, GoodNotes, or reMarkable, then tap **📎 Upload PDF / PNG** to grade it right back on the page. |
+| **Hosted HTTPS Endpoint** | Set `<pen-submit endpoint="https://your-grader.workers.dev/grade">` (see `examples/cloudflare-worker.js`). |
