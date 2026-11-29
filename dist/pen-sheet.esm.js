@@ -5786,13 +5786,17 @@ const anchor = taskNodesFor(el)[0] ?? el;
 const behavior = calm() || matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth";
 anchor.scrollIntoView({ behavior, block: "start" });
 }
+// The task sentences a <pen-input vary> filled in, so notes name the numbers this student actually had.
+function variedTaskText(p) {
+return p.varyTemplate?.texts.map(([node]) => node.nodeValue.trim()).filter(Boolean).join(" ") || null;
+}
 function fieldSummaries() {
 const pens = penInputs().map((p, idx) => ({
 id: p.name,
 index: idx + 1,
 el: p,
 label: labelOf(p) || p.name,
-problem: p.pad.band?.text ?? null,
+problem: p.pad.band?.text ?? variedTaskText(p),
 points: p.hasAttribute("points") ? pointsOf(p) : null,
 rubric: rubricOf(p),
 answered: !p.pad.isEmpty,
