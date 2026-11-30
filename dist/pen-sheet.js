@@ -1867,7 +1867,7 @@ return customConfig.agentName || pageConfig()?.agentName || attr || byokLabel ||
 function tutorAvailable(setting = "auto") {
 if (typeof setting === "boolean") return setting;
 if (typeof customConfig.grader === "function" || Boolean(activeByok()) || Boolean(gradingEndpoint())) return true;
-return Boolean(localAgent()) || (typeof window !== "undefined" && typeof window.claude?.complete === "function") || isArtifactHost();
+return Boolean(localAgent()) || (typeof window !== "undefined" && (typeof window.claude?.complete === "function" || typeof window.claude?.use === "function")) || isArtifactHost();
 }
 const AGENT_FAILURES = 30;
 const AGENT_ASK_MS = 40_000;
@@ -2129,6 +2129,49 @@ finalBlocks.push(blocks[i]);
 }
 return sendChunk(finalBlocks, { isTranscription: false });
 }
+// A page published as a claude.ai artifact cannot call the API itself: it asks Claude through the artifact's `sample` capability,
+// on the viewer's own Claude account. The artifact must be published with capabilities: {sample: {images: true}}.
+let artifactSample = null;
+function viewerSample() {
+if (typeof window === "undefined" || typeof window.claude?.use !== "function") return Promise.resolve(null);
+return (artifactSample ??= Promise.resolve(window.claude.use("sample")).catch(() => null));
+}
+const SAMPLE_ERRORS = {
+not_granted: "this page was not allowed to use Claude. Reload it and choose Allow when Claude asks",
+sampling_disabled: "Claude is not available for this Claude account",
+not_declared: "this quiz was published without access to Claude. Ask whoever made it to publish it again with the sample capability",
+images_unavailable: "this quiz was published without permission to send handwriting to Claude. Ask whoever made it to publish it again with capabilities: {sample: {images: true}}",
+session_expired: "sign in to Claude again, then hand in once more",
+rate_limited: "Claude's usage limit for this account was reached. Try again later",
+};
+function base64Blob(data, type) {
+const bin = atob(data);
+const bytes = new Uint8Array(bin.length);
+for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+return new Blob([bytes], { type });
+}
+async function askViewerClaude(sample, content) {
+const limits = await sample.limits().catch(() => null);
+const maxImages = limits?.images?.maxCount ?? 0;
+return batchImageRequest(content, maxImages, async (blocks) => {
+const parts = [];
+const images = [];
+for (const b of blocks) {
+if (b.type === "text") parts.push(b.text);
+else if (b.type === "image") {
+if (!maxImages) throw new Error(SAMPLE_ERRORS.images_unavailable);
+images.push(base64Blob(b.source.data, b.source.media_type));
+parts.push(`[attached image ${images.length}]`);
+} else throw new Error("Claude can't read PDF files from this page. Upload photos of the pages instead");
+}
+try {
+const { text } = await sample(parts.join("\n\n"), images.length ? { images } : {});
+return text;
+} catch (err) {
+throw new Error(SAMPLE_ERRORS[err?.code] ?? err?.message ?? "Claude could not be reached");
+}
+});
+}
 async function askClaude(content, { model = DEFAULT_MODEL, maxTokens = 3000, reuse, stillWanted, expects, submission } = {}) {
 if (typeof customConfig.grader === "function") {
 return coerceReply(await customConfig.grader({ content, submission: submission ?? null, expects: expects ?? null }));
@@ -2148,6 +2191,8 @@ const endpoint = gradingEndpoint();
 if (endpoint) return askEndpoint(endpoint, content, { stillWanted, expects, submission });
 const agent = localAgent();
 if (agent) return askAgent(agent, content, { reuse, stillWanted, expects });
+const sample = await viewerSample();
+if (sample) return askViewerClaude(sample, content);
 const limit = customConfig.maxImagesPerCall ?? (isArtifactHost() ? 4 : 0);
 try {
 return await batchImageRequest(content, limit, (blocks, { isTranscription }) =>

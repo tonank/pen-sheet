@@ -152,9 +152,19 @@ By default (`mode="coach"`), **`pen-sheet` does not trap the AI in a rigid 4-ver
 
 | Platform / Workflow | How to deliver & grade |
 |---|---|
-| **Claude Artifacts** | Inline the runtime (`npx pen-sheet inline sheet.html -o artifact.html` or `python scripts/inline_pen.py`). Grades in-page automatically with >4-image auto-batching. |
+| **Claude Artifacts** | Inline the runtime (`npx pen-sheet inline sheet.html -o artifact.html` or `python scripts/inline_pen.py`) and publish with `capabilities: {sample: {images: true}}` (see below). Grades in-page on the viewer's own Claude account, with >4-image auto-batching. |
 | **ChatGPT / Gemini (zero-backend BYOK)** | Open the HTML file directly or host on GitHub Pages. Tap **⚙ → 🤖 Grader setup** to paste an OpenAI, Gemini, or Anthropic API key (stored only in browser `localStorage`) — live grading + follow-up chat with no server. |
 | **ChatGPT / Gemini (chat copy-paste)** | Tap **📋 Copy for AI** on any worksheet (even inside a Claude Artifact!) to copy the combined Answer Sheet PNG + coaching prompt and paste straight into ChatGPT or Gemini. See `examples/chatgpt-instructions.md` for a ready-to-paste Custom GPT / Project prompt. |
 | **Coding Agent (Claude Code / Codex)** | Run `npx pen-sheet serve sheet.html --mode agent` (optionally expose over HTTPS via `tailscale funnel 8765`), then grade with `npx pen-sheet wait` and `npx pen-sheet reply`. |
 | **Native PDF / Notes Round-Trip** | Tap **📄 Download PDF** to export an A4 worksheet PDF, write in Boox NeoReader/Notes, GoodNotes, or reMarkable, then tap **📎 Upload PDF / PNG** to grade it right back on the page. |
 | **Hosted HTTPS Endpoint** | Set `<pen-submit endpoint="https://your-grader.workers.dev/grade">` (see `examples/cloudflare-worker.js`). |
+
+### Publishing to claude.ai (Artifact tool)
+
+A page published with the Artifact tool cannot call the Claude API itself: its network is blocked. It reaches Claude only through the artifact's `sample` capability, which runs on the account of whoever opens the page. Without it, hand-in, hints and follow-up questions fail for everyone the quiz is shared with.
+
+- On every first publish, pass `capabilities: {sample: {images: true}}` to the Artifact tool. `images: true` lets the page send the handwriting.
+- On a republish, omit `capabilities` to keep what the artifact already declares. To fix a quiz published without it, republish it once with the declaration and the current runtime.
+- The first hand-in asks the viewer to allow the page to use Claude. A viewer who declines sees a message that says to reload and choose Allow.
+- The viewer must be signed in to Claude, and the use counts toward their own plan.
+- `sample` takes images but not PDFs. On claude.ai, students upload photos of their pages instead of PDF files.
