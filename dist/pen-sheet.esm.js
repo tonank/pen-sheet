@@ -121,7 +121,7 @@ const ROOM_LINE = "rgba(4, 120, 87, 0.9)"; // where room is being made (the bran
 const ROOM_BAND = "rgba(4, 120, 87, 0.08)";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const tools = {
-tool: "pen", // "pen" | "eraser"
+tool: "pen", // "pen" | "eraser" | "space" | "type" | "symbol"
 color: "#1f2937",
 size: 4,
 fingers: "auto", // "auto" | "draw" | "scroll"
@@ -129,6 +129,9 @@ scratchOut: true,
 penSeen: false,
 };
 const livePads = new WeakMap();
+// Page-side hooks for the typing box: shortcuts while typing, and what opens and closes beside it.
+const typing = { transform: null, opened: null, closed: null };
+const SYMBOL_PAUSE_MS = 700; // a pause this long ends a doodled symbol
 function destroyPads(root) {
 for (const el of root.querySelectorAll(".inkpad")) livePads.get(el)?.destroy();
 }
@@ -193,6 +196,11 @@ this.scroller = opts.scroller ?? document.scrollingElement;
 this.onChange = opts.onChange ?? (() => {});
 this.onActivate = opts.onActivate ?? (() => {});
 this.onInk = opts.onInk ?? (() => {});
+this.onSymbol = opts.onSymbol ?? null;
+this.editor = null; // the typing box, while one is open
+this.editing = null; // the text item it edits, not painted meanwhile
+this.symbolGroup = null;
+this.typeTap = null;
 this.undoStack = [];
 this.redoStack = [];
 this.hoverPointer = null; // button held above the paper, awaiting tip contact
@@ -244,6 +252,7 @@ if (this.destroyed) return;
 this.readOnly = readOnly;
 this.el.classList.toggle("readonly", readOnly);
 if (readOnly) {
+this.#closeEditor();
 this.hoverPointer = null;
 this.interrupt({ keepTouch: true });
 this.#clearHover();
@@ -266,6 +275,9 @@ try { this.canvas.releasePointerCapture(pointerId); } catch {} // already releas
 }
 destroy() {
 if (this.destroyed) return;
+this.#closeEditor(); // keeps what was typed
+clearTimeout(this.symbolGroup?.timer);
+this.symbolGroup = null;
 this.destroyed = true;
 this.readOnly = true;
 clearTimeout(this.holdTimer);
@@ -354,6 +366,7 @@ this.predictCanvas.height = 0;
 this.marksLayer.setAttribute("viewBox", `0 0 ${this.paperWidth} ${this.viewHeight}`);
 if (this.marks.length && this.marksHeight !== this.viewHeight) this.setMarks(this.marks);
 this.redraw();
+if (this.editor) this.#placeEditor();
 }
 #ensurePredictCanvas() {
 if (!this.backingW || !this.backingH) return;
@@ -373,7 +386,7 @@ ctx.setTransform(1, 0, 0, 1, 0, 0);
 ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 ctx.restore();
 const fast = Boolean(this.calm?.());
-for (const s of this.strokes) paintStroke(ctx, s, fast);
+for (const s of this.strokes) if (s !== this.editing) paintStroke(ctx, s, fast);
 }
 // Repaint only the paper under `box` (paper units). Less to draw, and an e-ink panel refreshes just that patch, not the whole pad.
 #repaint(box) {
@@ -398,7 +411,7 @@ ctx.clearRect(x0, y0, w, h);
 ctx.setTransform(k, 0, 0, k, 0, 0);
 const fast = Boolean(this.calm?.());
 const area = [x0 / k, y0 / k, x1 / k, y1 / k];
-for (const s of this.strokes) if (overlaps(boundsOf(s), area)) paintStroke(ctx, s, fast);
+for (const s of this.strokes) if (s !== this.editing && overlaps(boundsOf(s), area)) paintStroke(ctx, s, fast);
 ctx.restore();
 }
 stopReplay() {
@@ -451,6 +464,12 @@ for (const { index, stroke } of [...action.erased].reverse()) {
 this.strokes.splice(index, 0, stroke);
 }
 } else if (action.type === "clear") this.strokes = action.strokes.slice();
+else if (action.type === "swap") {
+const added = new Set(action.added);
+this.strokes = this.strokes.filter((s) => !added.has(s));
+for (const { index, stroke } of action.erased) this.strokes.splice(index, 0, stroke);
+if (action.grow) this.height = action.grow.from;
+}
 else if (action.type === "space") this.height = action.from;
 else if (action.type === "room") {
 moveDown(action.strokes, -action.dy);
@@ -503,6 +522,12 @@ else if (action.type === "erase") {
 const gone = new Set(action.erased.map((e) => e.stroke));
 this.strokes = this.strokes.filter((s) => !gone.has(s));
 } else if (action.type === "clear") this.strokes = [];
+else if (action.type === "swap") {
+const gone = new Set(action.erased.map((e) => e.stroke));
+this.strokes = this.strokes.filter((s) => !gone.has(s));
+this.strokes.push(...action.added);
+if (action.grow) this.height = action.grow.to;
+}
 else if (action.type === "space") this.height = action.to;
 else if (action.type === "room") {
 moveDown(action.strokes, action.dy);
@@ -511,7 +536,7 @@ this.height = action.to;
 }
 }
 #changed(action) {
-const box = action.type === "add" ? boundsOf(action.stroke) : action.type === "erase" ? unionOf(action.erased.map((e) => e.stroke)) : null;
+const box = action.type === "add" ? boundsOf(action.stroke) : action.type === "erase" ? unionOf(action.erased.map((e) => e.stroke)) : action.type === "swap" ? unionOf([...action.erased.map((e) => e.stroke), ...action.added]) : null;
 if (resizes(action)) this.layout();
 else if (box) this.#repaint(box);
 else this.redraw();
@@ -539,6 +564,13 @@ return this.#clearHover(); // a pen out of range leaves too
 }
 #down(e) {
 if (this.readOnly) return;
+// With the typing tool a tap opens the typing box, on its release so a finger can still scroll the page.
+if (tools.tool === "type" && !erases(e)) {
+if (e.pointerType === "mouse" && e.button !== 0) return;
+this.typeTap = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+if (e.pointerType !== "touch") e.preventDefault();
+return;
+}
 const isPen = e.pointerType === "pen";
 const isTouch = e.pointerType === "touch";
 if (isPen) {
@@ -828,6 +860,17 @@ if (e.pointerType === "pen") {
 penDown = false;
 lastPenActivity = performance.now();
 }
+const tap = this.typeTap;
+if (tap && tap.pointerId === e.pointerId) {
+this.typeTap = null;
+if (e.type === "pointerup" && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 12) {
+this.rect = this.canvas.getBoundingClientRect();
+this.rectEpoch = rectEpoch;
+this.onActivate(this);
+this.#openEditor(this.#point(e));
+}
+return;
+}
 const a = this.active;
 if (!a || a.pointerId !== e.pointerId) return;
 if (a.kind === "draw") this.#finishStroke();
@@ -947,6 +990,7 @@ this.layout(); // a new size redraws everything anyway
 } else if (!line && !(this.calm?.() && stroke.points.length > 1)) {
 drawTail(this.ctx, stroke);
 }
+if (tools.tool === "symbol" && this.onSymbol) this.#queueSymbol(stroke);
 }
 this.onChange();
 }
@@ -993,6 +1037,125 @@ dirty = unionBoxes(dirty, b);
 }
 }
 return dirty;
+}
+// Replaces items with others as one undoable step: ink converted to a symbol, one symbol for another, an edited text.
+swapItems(removed, added) {
+if (this.readOnly || this.destroyed) return null;
+const erased = removed.map((stroke) => ({ index: this.strokes.indexOf(stroke), stroke })).filter((e) => e.index >= 0).sort((a, b) => a.index - b.index);
+if (!erased.length && !added.length) return null;
+const grow = added.map((s) => this.#growFor(s)).filter(Boolean).sort((a, b) => b.to - a.to)[0];
+const action = { type: "swap", erased, added, ...(grow ? { grow } : {}) };
+this.onInk({ type: "add" });
+this.#do(action);
+return action;
+}
+// Strokes drawn with the symbols tool gather into a group until the pen pauses or moves away, then become one symbol.
+#queueSymbol(stroke) {
+const g = this.symbolGroup;
+if (g) {
+clearTimeout(g.timer);
+const gb = unionOf(g.strokes);
+const b = boundsOf(stroke);
+const reach = Math.max(LINE_GAP * 0.6, (gb[3] - gb[1]) * 0.6);
+if (b[0] > gb[2] + reach || b[2] < gb[0] - reach || b[1] > gb[3] + reach || b[3] < gb[1] - reach) this.flushSymbol();
+}
+this.symbolGroup ??= { strokes: [], timer: 0 };
+this.symbolGroup.strokes.push(stroke);
+this.symbolGroup.timer = setTimeout(() => this.flushSymbol(), SYMBOL_PAUSE_MS);
+}
+flushSymbol() {
+const g = this.symbolGroup;
+this.symbolGroup = null;
+if (!g) return;
+clearTimeout(g.timer);
+const live = g.strokes.filter((s) => this.strokes.includes(s));
+if (live.length && !this.destroyed && !this.readOnly) this.onSymbol?.(this, live);
+}
+// The typing box: a textarea laid exactly over the item's place on the paper, in the same hand-lettered type,
+// so what you type sits on the lines like handwriting. It becomes a text item again when you leave it.
+#openEditor(at) {
+this.#closeEditor();
+if (this.readOnly || this.destroyed) return;
+const hit = this.strokes.findLast((s) => isText(s) && strokeHits(s, at[0], at[1], 6));
+const item = hit ?? this.#newText(at);
+const ta = document.createElement("textarea");
+ta.className = "pen-type";
+ta.setAttribute("aria-label", "Type here");
+ta.spellcheck = true;
+ta.value = item.text;
+this.editor = { ta, item, hit };
+this.editing = hit ?? null;
+if (hit) this.#repaint(boundsOf(hit));
+ta.addEventListener("input", (e) => {
+typing.transform?.(ta, e);
+this.#placeEditor();
+});
+ta.addEventListener("keydown", (e) => {
+if (e.key !== "Escape") return;
+e.preventDefault();
+e.stopPropagation();
+this.#closeEditor();
+});
+ta.addEventListener("blur", () => {
+if (this.editor?.ta === ta && !this.editor.held) this.#closeEditor();
+});
+this.el.append(ta);
+this.#placeEditor();
+typing.opened?.(this, ta);
+ta.focus({ preventScroll: true });
+ta.setSelectionRange(ta.value.length, ta.value.length);
+}
+// Keeps the typing box open while focus visits a helper, such as the symbol drawing square.
+holdEditor(held) {
+if (this.editor) this.editor.held = held;
+}
+get typingBox() {
+return this.editor?.ta ?? null;
+}
+#newText([x, y]) {
+const lined = !this.figure && this.paper !== "blank";
+const right = this.paperWidth || PAPER_WIDTH;
+const x0 = Math.max(4, Math.min(x - 2, right - 160));
+// On lined paper the words sit on the line below the tap, as handwriting does.
+const baseline = lined ? Math.max(1, Math.ceil(y / LINE_GAP)) * LINE_GAP - 5 : y + TYPE_FONT * 0.35;
+return makeText({ x: x0, baseline, lh: lined ? LINE_GAP : undefined, w: right - x0 - 12, color: tools.color });
+}
+#placeEditor() {
+const ed = this.editor;
+if (!ed) return;
+const { ta, item } = ed;
+const k = this.scale;
+const [x0, y0] = item.points[0];
+ta.style.left = `${x0 * k}px`;
+ta.style.top = `${y0 * k}px`;
+ta.style.width = `${item.w * k}px`;
+ta.style.font = `${item.font * k}px/${item.lh * k}px ${HAND_FONT}`;
+ta.style.color = item.color;
+ta.style.height = "0px";
+const cssH = Math.max(item.lh * k, ta.scrollHeight);
+ta.style.height = `${cssH}px`;
+// Typing near the bottom adds paper, as writing there does.
+const need = y0 + cssH / k + LINE_GAP;
+if (need > this.height && this.height < MAX_HEIGHT && !(this.figure && this.height <= this.figure.height)) {
+this.height = Math.min(MAX_HEIGHT, Math.ceil((need + LINE_GAP) / LINE_GAP) * LINE_GAP);
+this.layout();
+}
+}
+#closeEditor() {
+const ed = this.editor;
+if (!ed) return;
+this.editor = null;
+this.editing = null;
+typing.closed?.(this, ed.ta);
+ed.ta.remove();
+const text = ed.ta.value.replace(/\s+$/, "");
+const { hit, item } = ed;
+if (!hit) {
+if (text) this.swapItems([], [fitText({ ...item, text })]);
+return;
+}
+if (text === hit.text) return this.#repaint(boundsOf(hit));
+this.swapItems([hit], text ? [fitText({ ...hit, text, latex: undefined, points: hit.points.map((p) => p.slice()) })] : []);
 }
 setMarks(marks) {
 if (this.destroyed) return;
@@ -1215,7 +1378,95 @@ return box;
 const unionBoxes = (a, b) => (!a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
 const unionOf = (strokes) => strokes.reduce((box, s) => unionBoxes(box, boundsOf(s)), null);
 const overlaps = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+// Typed words and converted symbols sit in the stroke list as text items: { text, font, lh, w, color, size, points }.
+// Their two points are the corners of the box they fill, so bounds, making room, scratch-out, saving and export
+// treat them like ink. font is the type size and lh the line height, both in paper units; w is the wrap width.
+const HAND_FONT = '"Segoe Print", "Bradley Hand", "Noteworthy", "Comic Sans MS", cursive';
+const TYPE_FONT = 30;
+const isText = (s) => typeof s?.text === "string";
+let measureCtx = null;
+function measureFor(font) {
+measureCtx ??= document.createElement("canvas").getContext("2d");
+measureCtx.font = `${font}px ${HAND_FONT}`;
+return measureCtx;
+}
+// Where a line's baseline falls in its line box, as CSS places it: half the leading, then the ascent.
+function baselineOffset(s) {
+const m = measureFor(s.font).measureText("Hg");
+const ascent = m.fontBoundingBoxAscent ?? s.font * 0.9;
+const descent = m.fontBoundingBoxDescent ?? s.font * 0.3;
+return (s.lh - ascent - descent) / 2 + ascent;
+}
+// Wraps as the typing box does (pre-wrap): at spaces, and inside a word only when the word alone is too wide.
+function textLines(s) {
+const ctx = measureFor(s.font);
+const fits = (t) => ctx.measureText(t.trimEnd()).width <= s.w;
+const lines = [];
+for (const para of s.text.split("\n")) {
+let line = "";
+for (let word of para.match(/[^ ]+ *| +/g) ?? []) {
+if (line && !fits(line + word)) {
+lines.push(line);
+line = "";
+}
+while (!line && word.trim().length > 1 && !fits(word)) {
+let cut = word.length - 1;
+while (cut > 1 && !fits(word.slice(0, cut))) cut--;
+lines.push(word.slice(0, cut));
+word = word.slice(cut);
+}
+line += word;
+}
+lines.push(line);
+}
+return lines;
+}
+// Fits an item's box to its text. A new points array, so the bounds cache sees the change.
+function fitText(s) {
+const lines = textLines(s);
+const ctx = measureFor(s.font);
+const width = Math.max(8, ...lines.map((l) => ctx.measureText(l.trimEnd()).width));
+const [x0, y0] = s.points[0];
+s.points = [[x0, y0, 0.5], [round1(x0 + width), round1(y0 + lines.length * s.lh), 0.5]];
+return s;
+}
+function makeText({ text = "", x, baseline, font = TYPE_FONT, lh = Math.round(font * 1.45), w = 400, color, latex }) {
+const y0 = round1(Math.max(0, baseline - baselineOffset({ font, lh })));
+return fitText({ text, font: round1(font), lh: round1(lh), w: round1(w), color, size: 1, ...(latex ? { latex } : {}), points: [[round1(x), y0, 0.5], [round1(x), y0, 0.5]] });
+}
+function drawText(ctx, s) {
+const [x0, y0] = s.points[0];
+const off = baselineOffset(s);
+ctx.save();
+ctx.fillStyle = s.color;
+ctx.font = `${s.font}px ${HAND_FONT}`;
+ctx.textBaseline = "alphabetic";
+ctx.textAlign = "left";
+textLines(s).forEach((line, i) => ctx.fillText(line, x0, y0 + i * s.lh + off));
+ctx.restore();
+}
+// Typed text on a pad (or each item mapped by `as`, e.g. to LaTeX), in reading order: items on one line join with a space where a gap separates them.
+function padText(strokes, as = (s) => s.text) {
+const items = strokes.filter(isText).map((s) => ({ s, base: s.points[0][1] + baselineOffset(s) }));
+items.sort((a, b) => a.base - b.base || a.s.points[0][0] - b.s.points[0][0]);
+const rows = [];
+for (const it of items) {
+const row = rows.at(-1);
+if (row && Math.abs(it.base - row[0].base) < Math.min(it.s.lh, row[0].s.lh) * 0.5) row.push(it);
+else rows.push([it]);
+}
+return rows
+.map((row) =>
+row
+.sort((a, b) => a.s.points[0][0] - b.s.points[0][0])
+.map((it, i) => (i && it.s.points[0][0] - row[i - 1].s.points[1][0] > it.s.font * 0.25 ? " " : "") + as(it.s))
+.join(""),
+)
+.join("\n")
+.trim();
+}
 function paintStroke(ctx, s, fast) {
+if (isText(s)) return drawText(ctx, s);
 if (fast && s.points.length > 1) drawFastBatch(ctx, s, 1);
 else drawStroke(ctx, s, 0, true);
 }
@@ -1223,6 +1474,7 @@ function widthAt(size, pressure) {
 return size * (0.35 + pressure * 1.3);
 }
 function drawStroke(ctx, s, from, complete) {
+if (isText(s)) return drawText(ctx, s);
 const pts = s.points;
 ctx.strokeStyle = s.color;
 ctx.fillStyle = s.color;
@@ -1249,6 +1501,7 @@ ctx.stroke();
 if (complete) drawTail(ctx, s);
 }
 function drawFastBatch(ctx, s, from) {
+if (isText(s)) return;
 const pts = s.points;
 if (pts.length < 2 || from >= pts.length) return;
 ctx.strokeStyle = s.color;
@@ -1262,6 +1515,7 @@ for (let i = Math.max(1, from); i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i
 ctx.stroke();
 }
 function drawTail(ctx, s) {
+if (isText(s)) return;
 const pts = s.points;
 if (pts.length < 2) return;
 const a = pts[pts.length - 2];
@@ -1305,6 +1559,10 @@ ctx.stroke();
 ctx.restore();
 }
 function strokeHits(s, x, y, r) {
+if (isText(s)) {
+const b = boundsOf(s);
+return x >= b[0] - r && x <= b[2] + r && y >= b[1] - r && y <= b[3] + r;
+}
 const pts = s.points;
 if (pts.length === 1) return Math.hypot(pts[0][0] - x, pts[0][1] - y) <= r;
 for (let i = 1; i < pts.length; i++) {
@@ -1324,7 +1582,7 @@ return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 }
 const round1 = (n) => Math.round(n * 10) / 10;
 const round2 = (n) => Math.round(n * 100) / 100;
-return { PAPER_WIDTH, tools, destroyPads, fingersDraw, InkPad, describeMarks };
+return { PAPER_WIDTH, tools, typing, destroyPads, fingersDraw, InkPad, describeMarks, isText, makeText, padText, drawStroke };
 })();
 const __mod_tex = (() => {
 const SYMBOLS = {
@@ -1448,6 +1706,248 @@ lead !== undefined ? lead : m !== "*" || /\S/.test(s[at - 1] ?? "") ? "" : m,
 );
 }
 return { SYMBOLS, esc, texToHtml, texToWords, speakable };
+})();
+const __mod_symbols = (() => {
+const { SYMBOLS } = __mod_tex;
+// Doodled symbols to text, offline. Templates are point clouds taken from the outlines of the device's own glyphs
+// (plus a few drawn shapes people doodle differently from the glyph, like a pentagram star), matched with $P
+// (Vatavu, Anthony & Wobbrock 2012), which ignores stroke order and direction.
+const CLOUD_N = 32;
+// Two type styles per symbol: a math face and a plain sans, since hands draw somewhere between them.
+const GLYPH_FONTS = ['"Cambria Math", "STIX Two Math", "Noto Sans Math", "Apple Symbols", serif', '"Segoe UI Symbol", "Segoe UI", "Helvetica Neue", Roboto, "DejaVu Sans", sans-serif'];
+// [character, LaTeX command]; an empty command keeps the character itself in LaTeX.
+const SYMBOL_TABLE = [
+  ["α", "\\alpha"], ["β", "\\beta"], ["γ", "\\gamma"], ["δ", "\\delta"], ["ε", "\\varepsilon"], ["ζ", "\\zeta"], ["η", "\\eta"],
+  ["θ", "\\theta"], ["λ", "\\lambda"], ["μ", "\\mu"], ["π", "\\pi"], ["ρ", "\\rho"], ["σ", "\\sigma"], ["τ", "\\tau"],
+  ["φ", "\\varphi"], ["χ", "\\chi"], ["ψ", "\\psi"], ["ω", "\\omega"], ["Γ", "\\Gamma"], ["Δ", "\\Delta"], ["Θ", "\\Theta"],
+  ["Λ", "\\Lambda"], ["Π", "\\Pi"], ["Σ", "\\Sigma"], ["Φ", "\\Phi"], ["Ψ", "\\Psi"], ["Ω", "\\Omega"],
+  ["∑", "\\sum"], ["∏", "\\prod"], ["∫", "\\int"], ["∮", "\\oint"], ["∂", "\\partial"], ["∇", "\\nabla"], ["√", "\\sqrt{}"],
+  ["∞", "\\infty"], ["≈", "\\approx"], ["≠", "\\neq"], ["≤", "\\leq"], ["≥", "\\geq"], ["≡", "\\equiv"], ["∝", "\\propto"],
+  ["±", "\\pm"], ["×", "\\times"], ["÷", "\\div"], ["·", "\\cdot"], ["°", "^{\\circ}"], ["∠", "\\angle"], ["⊥", "\\perp"],
+  ["∥", "\\parallel"], ["∴", "\\therefore"], ["∵", "\\because"],
+  ["∈", "\\in"], ["∉", "\\notin"], ["⊂", "\\subset"], ["⊆", "\\subseteq"], ["⊃", "\\supset"], ["∪", "\\cup"], ["∩", "\\cap"],
+  ["∅", "\\emptyset"], ["∀", "\\forall"], ["∃", "\\exists"], ["¬", "\\neg"], ["∧", "\\land"], ["∨", "\\lor"],
+  ["→", "\\to"], ["←", "\\leftarrow"], ["↑", "\\uparrow"], ["↓", "\\downarrow"], ["↔", "\\leftrightarrow"],
+  ["⇒", "\\Rightarrow"], ["⇔", "\\Leftrightarrow"], ["↦", "\\mapsto"],
+  ["✓", "\\checkmark"], ["✗", ""], ["★", "\\star"], ["♥", "\\heartsuit"], ["☺", ""], ["⚡", ""], ["☀", ""], ["♪", ""],
+  ["△", "\\triangle"], ["□", "\\square"], ["○", "\\circ"], ["◇", "\\diamond"],
+];
+// Shapes people draw differently from the printed glyph: polylines in a 0..10 box, one array per stroke.
+const DRAWN = {
+  "★": [[[2, 10], [5, 0], [8, 10], [0, 3.6], [10, 3.6], [2, 10]]],
+  "♥": [[[5, 10], [1, 5.5], [0, 3], [1, 1], [3, 0.3], [5, 2.5], [7, 0.3], [9, 1], [10, 3], [9, 5.5], [5, 10]]],
+  "✓": [[[0, 6], [3, 10], [10, 0]]],
+  "○": [Array.from({ length: 25 }, (_, i) => [5 + 5 * Math.cos((i / 24) * 2 * Math.PI), 5 + 5 * Math.sin((i / 24) * 2 * Math.PI)])],
+  "∅": [Array.from({ length: 25 }, (_, i) => [5 + 4 * Math.cos((i / 24) * 2 * Math.PI), 5 + 4 * Math.sin((i / 24) * 2 * Math.PI)]), [[9.5, 0], [0.5, 10]]],
+  "∪": [[[0.5, 0], [0.5, 6], [2, 9], [5, 10], [8, 9], [9.5, 6], [9.5, 0]]],
+  "∇": [[[0, 0], [10, 0], [5, 10], [0, 0]]],
+  "✗": [[[0, 0], [10, 10]], [[10, 0], [0, 10]]],
+  "☺": [
+    [[5, 0], [8.5, 1.5], [10, 5], [8.5, 8.5], [5, 10], [1.5, 8.5], [0, 5], [1.5, 1.5], [5, 0]],
+    [[3.3, 3.5], [3.3, 4.2]], [[6.7, 3.5], [6.7, 4.2]],
+    [[2.8, 6.5], [4, 7.8], [6, 7.8], [7.2, 6.5]],
+  ],
+  "⚡": [[[6, 0], [2, 5.5], [5.5, 5.5], [3, 10], [8.5, 4], [5, 4], [7, 0]]],
+  "√": [[[0, 6], [1.5, 5.4], [3, 10], [6, 0], [10, 0]]],
+  "∑": [[[10, 0], [0, 0], [5.5, 5], [0, 10], [10, 10]]],
+  "→": [[[0, 5], [10, 5]], [[7, 2], [10, 5], [7, 8]]],
+  "←": [[[10, 5], [0, 5]], [[3, 2], [0, 5], [3, 8]]],
+  "⇒": [[[0, 3.5], [8, 3.5]], [[0, 6.5], [8, 6.5]], [[6.5, 1], [10, 5], [6.5, 9]]],
+};
+let symbolTemplates = null;
+function resample(strokes, n) {
+  const pts = strokes.flatMap((s, id) => s.map(([x, y]) => [x, y, id]));
+  let length = 0;
+  for (let i = 1; i < pts.length; i++) if (pts[i][2] === pts[i - 1][2]) length += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  const step = length / (n - 1);
+  if (!(step > 0)) return Array.from({ length: n }, () => [pts[0][0], pts[0][1]]);
+  const out = [[pts[0][0], pts[0][1]]];
+  let acc = 0;
+  const q = pts.map((p) => p.slice());
+  for (let i = 1; i < q.length; i++) {
+    if (q[i][2] !== q[i - 1][2]) continue;
+    const d = Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]);
+    if (acc + d >= step && d > 0) {
+      const t = (step - acc) / d;
+      const p = [q[i - 1][0] + t * (q[i][0] - q[i - 1][0]), q[i - 1][1] + t * (q[i][1] - q[i - 1][1]), q[i][2]];
+      out.push([p[0], p[1]]);
+      q.splice(i, 0, p);
+      acc = 0;
+    } else acc += d;
+  }
+  while (out.length < n) out.push(out[out.length - 1].slice());
+  return out.slice(0, n);
+}
+function normalizeCloud(points) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of points) {
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  const size = Math.max(x1 - x0, y1 - y0) || 1;
+  const scaled = points.map(([x, y]) => [(x - x0) / size, (y - y0) / size]);
+  const cx = scaled.reduce((a, p) => a + p[0], 0) / scaled.length;
+  const cy = scaled.reduce((a, p) => a + p[1], 0) / scaled.length;
+  return { cloud: scaled.map(([x, y]) => [x - cx, y - cy]), aspect: (x1 - x0) / ((y1 - y0) || 1e-6) };
+}
+// Farthest-point sampling spreads n points evenly over a glyph's outline pixels.
+function glyphCloud(ch, font) {
+  const S = 120;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = S;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.fillStyle = "#000";
+  ctx.font = `${Math.round(S * 0.7)}px ${font}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(ch, S / 2, S / 2);
+  const { data } = ctx.getImageData(0, 0, S, S);
+  const on = (x, y) => x >= 0 && y >= 0 && x < S && y < S && data[(y * S + x) * 4 + 3] > 110;
+  const edge = [];
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (on(x, y) && !(on(x - 1, y) && on(x + 1, y) && on(x, y - 1) && on(x, y + 1))) edge.push([x, y]);
+  if (edge.length < 8) return null;
+  const picked = [edge[0]];
+  const dist = edge.map(([x, y]) => Math.hypot(x - edge[0][0], y - edge[0][1]));
+  while (picked.length < CLOUD_N) {
+    let best = 0;
+    for (let i = 1; i < edge.length; i++) if (dist[i] > dist[best]) best = i;
+    const p = edge[best];
+    picked.push(p);
+    for (let i = 0; i < edge.length; i++) dist[i] = Math.min(dist[i], Math.hypot(edge[i][0] - p[0], edge[i][1] - p[1]));
+  }
+  return normalizeCloud(picked);
+}
+function buildTemplates() {
+  const out = [];
+  for (const [ch] of SYMBOL_TABLE) {
+    for (const font of GLYPH_FONTS) {
+      const g = glyphCloud(ch, font);
+      if (g) out.push({ ch, ...g });
+    }
+    if (DRAWN[ch]) out.push({ ch, ...normalizeCloud(resample(DRAWN[ch], CLOUD_N)) });
+  }
+  return out;
+}
+function cloudDistance(a, b, start) {
+  const n = a.length;
+  const matched = new Array(n).fill(false);
+  let sum = 0;
+  let i = start;
+  do {
+    let min = Infinity, index = -1;
+    for (let j = 0; j < n; j++) {
+      if (matched[j]) continue;
+      const d = (a[i][0] - b[j][0]) ** 2 + (a[i][1] - b[j][1]) ** 2;
+      if (d < min) { min = d; index = j; }
+    }
+    matched[index] = true;
+    const weight = 1 - ((i - start + n) % n) / n;
+    sum += weight * Math.sqrt(min);
+    i = (i + 1) % n;
+  } while (i !== start);
+  return sum;
+}
+function greedyMatch(a, b) {
+  const step = Math.floor(Math.pow(a.length, 0.5));
+  let min = Infinity;
+  for (let i = 0; i < a.length; i += step) min = Math.min(min, cloudDistance(a, b, i), cloudDistance(b, a, i));
+  return min;
+}
+// strokes: arrays of [x, y] in any units. Returns the best distinct symbols, best first.
+function recognizeSymbol(strokes, limit = 6) {
+  symbolTemplates ??= buildTemplates();
+  userTemplates ??= loadUserTemplates();
+  const { cloud, aspect } = normalizeCloud(resample(strokes.filter((s) => s.length), CLOUD_N));
+  const best = new Map();
+  for (const t of [...symbolTemplates, ...userTemplates]) {
+    // Shape alone can't tell — from |, so a template of a very different aspect costs extra.
+    const skew = Math.abs(Math.log(Math.max(0.05, aspect) / Math.max(0.05, t.aspect)));
+    // The person's own corrected drawings count a little more than the printed shapes.
+    const score = greedyMatch(cloud, t.cloud) * (1 + 0.25 * Math.min(skew, 2)) * (t.mine ? 0.85 : 1);
+    if (!best.has(t.ch) || score < best.get(t.ch)) best.set(t.ch, score);
+  }
+  return [...best].sort((a, b) => a[1] - b[1]).slice(0, limit).map(([ch, score]) => ({ ch, score }));
+}
+// A symbol the person picks from the choices teaches the recognizer their hand (kept in this browser only).
+const USER_KEY = "pen:symbols";
+let userTemplates = null;
+function loadUserTemplates() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(USER_KEY) || "[]");
+    return Array.isArray(raw) ? raw.filter((t) => typeof t?.ch === "string" && Array.isArray(t.cloud) && t.cloud.length === CLOUD_N).map((t) => ({ ...t, mine: true })) : [];
+  } catch {
+    return [];
+  }
+}
+function learnSymbol(ch, strokes) {
+  const { cloud, aspect } = normalizeCloud(resample(strokes.filter((s) => s.length), CLOUD_N));
+  const r3 = (n) => Math.round(n * 1000) / 1000;
+  userTemplates ??= loadUserTemplates();
+  userTemplates.push({ ch, cloud: cloud.map(([x, y]) => [r3(x), r3(y)]), aspect: r3(aspect), mine: true });
+  const perChar = new Map();
+  userTemplates = userTemplates
+    .reverse()
+    .filter((t) => {
+      const n = (perChar.get(t.ch) ?? 0) + 1;
+      perChar.set(t.ch, n);
+      return n <= 8;
+    })
+    .reverse()
+    .slice(-300);
+  try {
+    localStorage.setItem(USER_KEY, JSON.stringify(userTemplates.map(({ mine, ...t }) => t)));
+  } catch {}
+}
+// Builds the templates in an idle moment, so the first doodle converts without a wait.
+function warmSymbols() {
+  if (symbolTemplates) return;
+  const run = () => {
+    symbolTemplates ??= buildTemplates();
+  };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 1500 });
+  else setTimeout(run, 50);
+}
+const LATEX = new Map(SYMBOL_TABLE.filter(([, cmd]) => cmd).map(([ch, cmd]) => [ch, cmd]));
+for (const [name, ch] of Object.entries(SYMBOLS)) if (!LATEX.has(ch) && name.length > 1 && ch.trim()) LATEX.set(ch, `\\${name}`);
+const RAISED = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+const LOWERED = "₀₁₂₃₄₅₆₇₈₉";
+// Plain text to LaTeX: each symbol by its command, and runs of raised or lowered digits as ^{…} and _{…}.
+function toLatex(text) {
+  const chars = [...String(text)];
+  let out = "";
+  for (let i = 0; i < chars.length; i++) {
+    const set = RAISED.includes(chars[i]) ? RAISED : LOWERED.includes(chars[i]) ? LOWERED : null;
+    if (set) {
+      let run = "";
+      while (i < chars.length && set.includes(chars[i])) run += set.indexOf(chars[i++]);
+      i--;
+      out += `${set === RAISED ? "^" : "_"}{${run}}`;
+      continue;
+    }
+    const cmd = LATEX.get(chars[i]);
+    if (!cmd) out += chars[i];
+    else out += cmd + (/^\\[A-Za-z]+$/.test(cmd) && /[A-Za-z]/.test(chars[i + 1] ?? "") ? " " : "");
+  }
+  return out;
+}
+// Typing shortcuts, as in a LaTeX editor: -> becomes → and \alpha becomes α once a space, a new line or punctuation follows.
+const SHORTCUTS = { "<=>": "⇔", "<->": "↔", "->": "→", "<-": "←", "=>": "⇒", "<=": "≤", ">=": "≥", "!=": "≠", "+-": "±", "~=": "≈", "^2": "²", "^3": "³" };
+const NAMES = new Map([...Object.entries(SYMBOLS).filter(([, ch]) => ch.trim()), ...SYMBOL_TABLE.filter(([, cmd]) => /^\\[A-Za-z]+$/.test(cmd)).map(([ch, cmd]) => [cmd.slice(1), ch])]);
+const SHORTCUT_AT_END = /(\\[A-Za-z]+|<=>|<->|->|<-|=>|<=|>=|!=|\+-|~=|\^2|\^3)$/;
+function expandShortcut(ta, e) {
+  const typed = e.inputType === "insertLineBreak" ? "\n" : e.inputType === "insertText" ? e.data ?? "" : "";
+  if (!/^[\s.,;:!?)\]}]$/.test(typed) || ta.selectionStart !== ta.selectionEnd) return;
+  const end = ta.selectionStart - typed.length;
+  const m = SHORTCUT_AT_END.exec(ta.value.slice(0, end));
+  if (!m) return;
+  const token = m[1];
+  const symbol = token[0] === "\\" ? NAMES.get(token.slice(1)) : SHORTCUTS[token];
+  if (!symbol) return;
+  const caret = ta.selectionStart;
+  ta.setRangeText(symbol, end - token.length, end, "preserve");
+  const at = caret - token.length + symbol.length;
+  ta.setSelectionRange(at, at);
+}
+return { SYMBOL_TABLE, recognizeSymbol, learnSymbol, warmSymbols, toLatex, expandShortcut };
 })();
 const __mod_guidance = (() => {
 const FIGURE_OMITTED = "Background figure missing from this handwriting image. Read it with the original figure; ask for a new copy if its meaning is unclear. Do not count the missing background as a student error.";
@@ -2556,7 +3056,7 @@ common(lang, feedbackLang),
 : []),
 ].join("\n\n"),
 },
-...items.flatMap(({ q, label, typed, confidence, selfRubric, inks = [] }) => {
+...items.flatMap(({ q, label, typed, written, confidence, selfRubric, inks = [] }) => {
 const pts = hasPoints && Number(q?.points) > 0 ? ` — ${q.points} pt${q.points === 1 ? "" : "s"}` : "";
 const ticked = new Set(Array.isArray(selfRubric) ? selfRubric.map(Number) : []);
 const rubricLines = Array.isArray(q?.rubric) && q.rubric.length
@@ -2566,7 +3066,7 @@ const confLine = confidence ? `\nStudent's confidence: ${confidence}` : "";
 return [
 {
 type: "text",
-text: `## Field "${q.id}"${label ? ` (${label})` : ""}${pts}${rubricLines}${typed !== undefined ? `\nTyped or chosen: ${typed ? quote(typed) : "(nothing)"}` : ""}${typed === undefined && !inks.length ? "\n(No handwriting.)" : ""}${confLine}`,
+text: `## Field "${q.id}"${label ? ` (${label})` : ""}${pts}${rubricLines}${typed !== undefined ? `\nTyped or chosen: ${typed ? quote(typed) : "(nothing)"}` : ""}${typed === undefined && !inks.length ? "\n(No handwriting.)" : ""}${written ? `\nTyped on the paper (also in the image): ${quote(written)}` : ""}${confLine}`,
 },
 ...inkBlocks(inks),
 ];
@@ -3767,7 +4267,8 @@ const __mod_pen_input = (() => {
 const { h, rich, richMarkdown } = __mod_dom;
 const { FIGURE_OMITTED } = __mod_guidance;
 const { browserStore, keptWrites, orderedStorage, saveLater } = __mod_saving;
-const { InkPad, fingersDraw, tools } = __mod_ink;
+const { InkPad, fingersDraw, tools, typing, isText, makeText, padText, drawStroke } = __mod_ink;
+const { recognizeSymbol, learnSymbol, warmSymbols, toLatex, expandShortcut } = __mod_symbols;
 const { parseVary, rollVary, fillTemplate, problemFigure } = __mod_problem;
 const { watchDevice } = __mod_device;
 const { exportWorksheetPdf, readEmbeddedWork } = __mod_pdf;
@@ -3802,6 +4303,8 @@ s.append(p);
 return s;
 }
 const WORDS = {
+typeTool: "Type (keyboard)",
+symbolTool: "Draw symbols",
 exportFailed: "Your handwriting could not be prepared for hand-in. Your work is still here: keep writing or try handing in again.",
 correct: "✓ Correct",
 partial: "◐ Partly right",
@@ -4079,9 +4582,250 @@ if (!raw) return null;
 const items = raw.split(/\s*(?:\||;|\n)\s*/).map((s) => s.trim()).filter(Boolean);
 return items.length ? items : null;
 }
+// ——— Typing and doodled symbols ———
+typing.transform = expandShortcut;
+function inkBounds(strokes) {
+let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+for (const s of strokes) {
+for (const [x, y] of s.points) {
+x0 = Math.min(x0, x);
+y0 = Math.min(y0, y);
+x1 = Math.max(x1, x);
+y1 = Math.max(y1, y);
+}
+}
+return [x0, y0, x1, y1];
+}
+// A symbol takes the place and the height of the doodle it replaces.
+function symbolItem(pad, ch, box, color) {
+const font = Math.max(24, Math.min(160, (box[3] - box[1]) * 1.15));
+return makeText({ text: ch, x: box[0], baseline: box[3] - font * 0.06, font, lh: Math.round(font * 1.25), w: Math.max(font * 2, (pad.paperWidth || 1000) - box[0] - 12), color });
+}
+function inkImage(strokes, box) {
+const pad = 16;
+const scale = Math.min(3, 900 / Math.max(1, box[2] - box[0] + pad * 2));
+const canvas = document.createElement("canvas");
+canvas.width = Math.ceil((box[2] - box[0] + pad * 2) * scale);
+canvas.height = Math.ceil((box[3] - box[1] + pad * 2) * scale);
+const ctx = canvas.getContext("2d");
+ctx.fillStyle = "#ffffff";
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+ctx.setTransform(scale, 0, 0, scale, (pad - box[0]) * scale, (pad - box[1]) * scale);
+for (const s of strokes) drawStroke(ctx, s, 0, true);
+const url = canvas.toDataURL("image/png");
+return url.slice(url.indexOf(",") + 1);
+}
+const READ_INK =
+'Read this handwriting exactly as written. It is a short formula, symbol or note. Reply with only JSON: {"text": "<it in plain Unicode, using characters such as ∑ ∫ √ π ² ₁ → ≤ ≠ where they fit>", "latex": "<it in LaTeX>"}. Keep any mistakes. Do not solve, correct or explain anything.';
+function parseInkReading(reply) {
+const raw = typeof reply === "string" ? reply : JSON.stringify(reply ?? "");
+try {
+const j = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? "");
+return { text: String(j.text ?? "").trim(), latex: String(j.latex ?? "").trim() };
+} catch {
+return { text: raw.trim().slice(0, 400), latex: "" };
+}
+}
+let symbolBar = null;
+// A doodle drawn with the symbols tool: the best match replaces it at once, and a bar under it offers the next
+// choices, the ink back, and (where an AI tutor is connected) reading a whole formula or word as text.
+function convertDoodle(pad, strokes) {
+symbolBar?.dismiss();
+const box = inkBounds(strokes);
+const width = box[2] - box[0];
+const height = box[3] - box[1];
+const several = strokes.length > 1 && width > Math.max(height, 30) * 2.2;
+const candidates = several ? [] : recognizeSymbol(strokes.map((s) => s.points), 6);
+const ai = !isExamMode() && tutorAvailable("auto");
+if (!candidates.length && !ai) return;
+const color = strokes[0].color;
+let item = candidates.length ? symbolItem(pad, candidates[0].ch, box, color) : null;
+let action = item ? pad.swapItems(strokes, [item]) : null;
+const bar = h("div", { class: "pen-symbol-bar", role: "toolbar", "aria-label": "Symbol choices" });
+const state = { dismiss: () => {} };
+let timer = 0;
+const dismiss = () => {
+clearTimeout(timer);
+bar.remove();
+if (symbolBar === state) symbolBar = null;
+};
+state.dismiss = dismiss;
+const linger = () => {
+clearTimeout(timer);
+timer = setTimeout(dismiss, 8000);
+};
+// The ink comes back only while the conversion is still the last thing done on this pad.
+const inkBack = () => {
+if (!action) return true;
+if (!pad.undoIfLast(action)) return false;
+action = null;
+item = null;
+return true;
+};
+const pick = (ch) => {
+if (!inkBack()) return dismiss();
+item = symbolItem(pad, ch, box, color);
+action = pad.swapItems(strokes, [item]);
+learnSymbol(ch, strokes.map((s) => s.points));
+render();
+linger();
+};
+const readAsText = async () => {
+bar.replaceChildren(h("span", { class: "pen-symbol-wait" }, "Reading…"));
+clearTimeout(timer);
+if (!inkBack()) return dismiss();
+try {
+const reply = await askClaude([{ type: "text", text: READ_INK }, { type: "image", source: { type: "base64", media_type: "image/png", data: inkImage(strokes, box) } }], { maxTokens: 600 });
+const read = parseInkReading(reply);
+if (!read.text) throw new Error("nothing read");
+if (!strokes.every((s) => pad.strokes.includes(s))) return dismiss();
+const font = Math.max(22, Math.min(90, height * 0.8));
+item = makeText({ text: read.text, latex: read.latex, x: box[0], baseline: box[3] - font * 0.1, font, lh: Math.round(font * 1.35), w: Math.max(200, (pad.paperWidth || 1000) - box[0] - 12), color });
+action = pad.swapItems(strokes, [item]);
+dismiss();
+} catch (err) {
+bar.replaceChildren(h("span", { class: "pen-symbol-wait" }, `Couldn't read it (${String(err?.message || err).slice(0, 80)}). Your ink is kept.`));
+timer = setTimeout(dismiss, 4000);
+}
+};
+const render = () =>
+bar.replaceChildren(
+...[
+...candidates.map(({ ch }) => h("button", { type: "button", class: "pen-symbol-pick", "aria-pressed": String(item?.text === ch), title: `Use ${ch}`, onclick: () => pick(ch) }, ch)),
+candidates.length ? h("button", { type: "button", class: "pen-symbol-ink", title: "Keep my handwriting", onclick: () => (inkBack(), dismiss()) }, "✎ Ink") : null,
+ai ? h("button", { type: "button", class: "pen-symbol-ai", title: "Read it as text with AI: whole formulas and words", onclick: readAsText }, "✨ Read as text") : null,
+].filter(Boolean),
+);
+render();
+bar.style.left = `${Math.max(0, Math.min(box[0] * pad.scale, pad.el.clientWidth - 260))}px`;
+bar.style.top = `${(box[3] + 10) * pad.scale}px`;
+pad.el.append(bar);
+symbolBar = state;
+linger();
+}
+// While typing: a ∑ button beside the box opens a square to draw one symbol in, and a tap on a choice types it.
+let symbolPalette = null;
+function closeSymbolPalette() {
+symbolPalette?.el.remove();
+symbolPalette?.pad.holdEditor(false);
+symbolPalette = null;
+}
+function insertTyped(ta, text) {
+ta.focus({ preventScroll: true });
+if (!document.execCommand?.("insertText", false, text)) {
+ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, "end");
+ta.dispatchEvent(new Event("input", { bubbles: true }));
+}
+}
+function openSymbolPalette(pad, ta, anchor) {
+if (symbolPalette) return closeSymbolPalette();
+warmSymbols();
+const SIZE = 206;
+const dpr = Math.min(2, window.devicePixelRatio || 1);
+const canvas = h("canvas", { class: "pen-sym-canvas", width: SIZE * dpr, height: SIZE * dpr, "aria-label": "Draw one symbol here" });
+const ctx = canvas.getContext("2d");
+ctx.scale(dpr, dpr);
+const picks = h("div", { class: "pen-sym-picks", "aria-live": "polite" }, h("span", { class: "pen-sym-hint" }, "Draw one symbol, then tap it"));
+let strokes = [];
+let live = null;
+const clear = () => {
+strokes = [];
+ctx.clearRect(0, 0, SIZE, SIZE);
+picks.replaceChildren(h("span", { class: "pen-sym-hint" }, "Draw one symbol, then tap it"));
+};
+const choose = (ch) => {
+learnSymbol(ch, strokes);
+insertTyped(ta, ch);
+clear();
+};
+const at = (e) => {
+const r = canvas.getBoundingClientRect();
+return [e.clientX - r.left, e.clientY - r.top];
+};
+canvas.addEventListener("pointerdown", (e) => {
+canvas.setPointerCapture?.(e.pointerId);
+live = [at(e)];
+strokes.push(live);
+});
+canvas.addEventListener("pointermove", (e) => {
+if (!live) return;
+const p = at(e);
+const q = live[live.length - 1];
+live.push(p);
+ctx.strokeStyle = "#111827";
+ctx.lineWidth = 3;
+ctx.lineCap = "round";
+ctx.beginPath();
+ctx.moveTo(q[0], q[1]);
+ctx.lineTo(p[0], p[1]);
+ctx.stroke();
+});
+const end = () => {
+if (!live) return;
+live = null;
+const found = recognizeSymbol(strokes, 6);
+picks.replaceChildren(...found.map(({ ch }) => h("button", { type: "button", class: "pen-symbol-pick", title: `Type ${ch}`, onclick: () => choose(ch) }, ch)));
+};
+canvas.addEventListener("pointerup", end);
+canvas.addEventListener("pointercancel", end);
+const el = h(
+"div",
+{ class: "pen-sym-palette", role: "dialog", "aria-label": "Draw a symbol" },
+canvas,
+picks,
+h("div", { class: "pen-sym-actions" }, h("button", { type: "button", onclick: clear }, "Clear"), h("button", { type: "button", onclick: () => (closeSymbolPalette(), ta.focus({ preventScroll: true })) }, "Done")),
+);
+// Taps inside keep the typing box focused, so the symbol lands where the caret was.
+el.addEventListener("pointerdown", (e) => e.target !== canvas && e.preventDefault());
+el.addEventListener("mousedown", (e) => e.preventDefault());
+const r = anchor.getBoundingClientRect();
+el.style.top = `${Math.min(window.innerHeight - 330, r.bottom + 6)}px`;
+el.style.left = `${Math.max(8, Math.min(window.innerWidth - 240, r.right - 224))}px`;
+document.body.append(el);
+pad.holdEditor(true);
+symbolPalette = { el, pad };
+}
+const symbolButtons = new WeakMap();
+typing.opened = (pad, ta) => {
+const btn = h("button", { type: "button", class: "pen-type-sym", title: "Draw a symbol to type it", "aria-label": "Draw a symbol to type it" }, "∑");
+btn.addEventListener("pointerdown", (e) => e.preventDefault());
+btn.addEventListener("mousedown", (e) => e.preventDefault());
+btn.addEventListener("click", () => openSymbolPalette(pad, ta, btn));
+btn.style.top = ta.style.top;
+pad.el.append(btn);
+symbolButtons.set(ta, btn);
+};
+typing.closed = (pad, ta) => {
+symbolButtons.get(ta)?.remove();
+if (symbolPalette?.pad === pad) closeSymbolPalette();
+};
+async function copyPadText(input) {
+const strokes = input.pad.strokes;
+const text = padText(strokes);
+const latex = padText(strokes, (s) => s.latex || toLatex(s.text));
+const copy = async (t) => {
+try {
+await navigator.clipboard.writeText(t);
+return true;
+} catch {
+return false;
+}
+};
+const said = h("span", {}, (await copy(text)) ? "Copied as text" : "Copy blocked by the browser");
+const toast = h(
+"div",
+{ class: "pen-copy-toast", role: "status" },
+said,
+h("button", { type: "button", onclick: async (e) => (e.stopPropagation(), (said.textContent = (await copy(latex)) ? "Copied as LaTeX" : "Copy blocked")) }, "Copy LaTeX"),
+);
+input.pad.el.querySelector(".pen-copy-toast")?.remove();
+input.pad.el.append(toast);
+setTimeout(() => toast.remove(), 6000);
+}
 function fields() {
 const pens = penInputs().map((p) => {
 const ink = p.pad.toPNG();
+const written = padText(p.pad.strokes);
 const rubric = rubricOf(p);
 const conf = confidences.get(p.name);
 const ticked = selfRubrics.get(p.name);
@@ -4091,6 +4835,7 @@ q: { id: p.name, points: pointsOf(p), showPoints: p.hasAttribute("points"), ...(
 label: penLabel(p),
 ...(conf ? { confidence: conf } : {}),
 ...(selfRubric ? { selfRubric } : {}),
+...(written ? { written } : {}),
 inks: ink ? [{ id: p.name, ...ink }] : [],
 };
 });
@@ -5138,6 +5883,7 @@ backdrop.remove();
 };
 pad = new InkPad({
 calm,
+onSymbol: convertDoodle,
 height: scratchpadData?.height ?? 560,
 paper: scratchpadData?.paper ?? "grid",
 strokes: scratchpadData?.strokes,
@@ -5585,7 +6331,7 @@ strict: "Keep each comment to one or two sentences, and give the correct answer 
 free: "Write it as a short, warm letter from a teacher: quote what they wrote, explain the reasoning behind any mistake, and end with one next step.",
 coach: "Teach from the student's own work: say what works, explain each mistake and why it happens, and give a hint or guiding question before a full worked solution.",
 }[gradingMode()];
-const questions = items.map(({ q, label, typed, inks, confidence }) => {
+const questions = items.map(({ q, label, typed, written, inks, confidence }) => {
 const pts = hasPoints && q.showPoints && Number(q.points) > 0 ? `${q.points} point${Number(q.points) === 1 ? "" : "s"}` : "";
 const criteria = Array.isArray(q.rubric) && q.rubric.length ? `Criteria: ${q.rubric.map((c, k) => `${k + 1}) ${c}`).join("; ")}` : "";
 const text = String(typed ?? "").trim();
@@ -5594,7 +6340,7 @@ const answer = text
 : inks.length || !answered.length
 ? `Answer: handwritten, under [${q.id}]`
 : "Answer: blank";
-return [[`### ${q.id}`, label, pts].filter(Boolean).join(" · "), criteria, answer, confidence ? `Student's confidence: ${confidence}` : ""].filter(Boolean).join("\n");
+return [[`### ${q.id}`, label, pts].filter(Boolean).join(" · "), criteria, answer, written ? `Typed on the paper: "${written}"` : "", confidence ? `Student's confidence: ${confidence}` : ""].filter(Boolean).join("\n");
 });
 return [
 `# For the checker: "${document.title || "Worksheet"}"`,
@@ -6430,6 +7176,9 @@ b.style.setProperty("--active-ink", tools.color);
 });
 document.querySelectorAll("pen-input .pen-eraser, pen-toolbar .pen-eraser").forEach((b) => b.setAttribute("aria-pressed", String(tools.tool === "eraser")));
 document.querySelectorAll("pen-toolbar .pen-space-btn").forEach((b) => b.setAttribute("aria-pressed", String(tools.tool === "space")));
+document.querySelectorAll(".pen-type-btn").forEach((b) => b.setAttribute("aria-pressed", String(tools.tool === "type")));
+document.querySelectorAll(".pen-symbol-btn").forEach((b) => b.setAttribute("aria-pressed", String(tools.tool === "symbol")));
+if (tools.tool === "symbol") warmSymbols();
 document.querySelectorAll("pen-toolbar .pen-eink").forEach((b) => b.setAttribute("aria-pressed", String(calm())));
 document.querySelectorAll("pen-toolbar .pen-dark-btn").forEach((b) => b.setAttribute("aria-pressed", String(isDark())));
 document.querySelectorAll("pen-toolbar .pen-easy-btn").forEach((b) => b.setAttribute("aria-pressed", String(isEasyReading())));
@@ -6626,6 +7375,7 @@ refreshTimerUI();
 class PenToolbarElement extends HTMLElement {
 connectedCallback() {
 if (this.querySelector(".pen-bar")) return;
+if (this.hasAttribute("typing") && tools.tool === "pen") tools.tool = "type";
 const mins = Number(this.getAttribute("timer"));
 if (Number.isFinite(mins) && mins > 0 && timerCountdown === 0) {
 timerCountdown = Math.round(mins * 60);
@@ -6640,12 +7390,12 @@ refreshTools();
 };
 const pickColor = (color) => () => {
 tools.color = color;
-tools.tool = "pen";
+if (tools.tool === "eraser" || tools.tool === "space") tools.tool = "pen";
 refreshTools();
 };
 const pickSize = (size) => () => {
 tools.size = size;
-tools.tool = "pen";
+if (tools.tool === "eraser" || tools.tool === "space") tools.tool = "pen";
 refreshTools();
 };
 const toggleEink = () => {
@@ -6734,6 +7484,8 @@ h("span", { class: "pen-ink-dot", "aria-hidden": "true" }),
 h("span", { class: "pen-sr" }, word("pen")),
 ),
 iconBtn("pen-eraser", svgIcon("eraser", 17), word("eraser"), pick("eraser")),
+iconBtn("pen-type-btn", "Aa", word("typeTool"), pick("type")),
+iconBtn("pen-symbol-btn", "∑", word("symbolTool"), pick("symbol")),
 h("span", { class: "pen-bar-sep", "aria-hidden": "true" }),
 iconBtn("pen-undo", svgIcon("undo", 16), word("undo"), () => (currentPad()?.undo(), refreshTools())),
 iconBtn("pen-redo", svgIcon("redo", 16), word("redo"), () => (currentPad()?.redo(), refreshTools())),
@@ -6971,6 +7723,7 @@ const before = restored ?? saved.pens?.[this.name];
 const savedPaper = !figure ? saved.papers?.[this.name] : null;
 this.pad = new InkPad({
 calm,
+onSymbol: convertDoodle,
 readOnly: inputsLocked,
 height: before?.height ?? (figure ? 0 : (problem?.height ?? 0) + (Number(this.getAttribute("height")) || 400)),
 paper: savedPaper ?? this.getAttribute("paper") ?? (figure ? "blank" : "ruled"),
@@ -6985,6 +7738,7 @@ refreshTools();
 },
 onChange: () => {
 noteFieldActivity(this.name);
+if (this.copyBtn) this.copyBtn.hidden = !this.pad.strokes.some(isText);
 const switched = activePad !== this.pad;
 activePad = this.pad;
 maybeAutoStartTimer();
@@ -7066,7 +7820,22 @@ else enterTaskPane(this);
 },
 `⤢ ${word("focusOn")}`,
 );
-cornerTop.append(this.expandBtn);
+this.copyBtn = h(
+"button",
+{
+type: "button",
+class: "pen-pad-btn pen-copy-in",
+title: "Copy the typed text and symbols",
+"aria-label": "Copy the typed text and symbols",
+hidden: !this.pad.strokes.some(isText),
+onclick: (e) => {
+e.stopPropagation();
+copyPadText(this);
+},
+},
+"⧉ Copy",
+);
+cornerTop.append(this.copyBtn, this.expandBtn);
 if (cornerTop.childElementCount) this.pad.el.append(cornerTop);
 if (!figure) {
 this.pad.el.append(
@@ -7284,6 +8053,8 @@ h(
 { class: "pen-tools" },
 button("pen-pen", word("pen"), pick("pen")),
 button("pen-eraser", word("eraser"), pick("eraser")),
+button("pen-type-btn", word("typeTool"), pick("type")),
+button("pen-symbol-btn", word("symbolTool"), pick("symbol")),
 this.undoBtn,
 this.redoBtn,
 ),
@@ -7572,7 +8343,7 @@ window.PenSheet = PenSheet;
 }
 async function start() {
 const style = document.createElement("style");
-style.textContent = STYLES;
+style.textContent = STYLES + ".inkpad textarea.pen-type {\nposition: absolute;\nz-index: 4;\nbox-sizing: content-box;\nmargin: 0;\npadding: 0;\nborder: 0;\nborder-radius: 0;\nbackground: transparent;\noutline: 1.5px dashed rgba(4, 120, 87, 0.55);\noutline-offset: 4px;\nresize: none;\noverflow: hidden;\nwhite-space: pre-wrap;\noverflow-wrap: break-word;\ncaret-color: currentColor;\n}\nhtml[data-pen-tool=\"type\"] .inkpad:not(.readonly) canvas {\ncursor: text;\ntouch-action: pan-y;\n}\n.pen-type-sym {\nposition: absolute;\nright: 6px;\nz-index: 5;\nwidth: 34px;\nheight: 34px;\nborder: 1px solid #cbd5e1;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 18px/1 \"Cambria Math\", \"Segoe UI Symbol\", serif;\ncursor: pointer;\n}\n.pen-symbol-bar {\nposition: absolute;\nz-index: 5;\ndisplay: flex;\nflex-wrap: wrap;\ngap: 4px;\nmax-width: 260px;\npadding: 4px;\nbackground: #ffffff;\nborder: 1px solid #cbd5e1;\nborder-radius: 10px;\nbox-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);\n}\n.pen-symbol-bar button,\n.pen-sym-picks button {\nmin-width: 38px;\nheight: 38px;\npadding: 0 8px;\nborder: 1px solid #e2e8f0;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 21px/1 \"Cambria Math\", \"Segoe UI Symbol\", \"Apple Symbols\", serif;\ncursor: pointer;\n}\n.pen-symbol-bar button[aria-pressed=\"true\"] {\nborder-color: #047857;\nbackground: #ecfdf5;\n}\n.pen-symbol-bar .pen-symbol-ink,\n.pen-symbol-bar .pen-symbol-ai {\nfont: 14px/1 system-ui, sans-serif;\n}\n.pen-symbol-wait {\npadding: 8px;\ncolor: #334155;\nfont: 14px/1.3 system-ui, sans-serif;\n}\n.pen-sym-palette {\nposition: fixed;\nz-index: 2147483000;\ndisplay: grid;\ngap: 8px;\nwidth: 224px;\npadding: 8px;\nbackground: #ffffff;\nborder: 1px solid #cbd5e1;\nborder-radius: 12px;\nbox-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);\n}\n.pen-sym-canvas {\nwidth: 206px;\nheight: 206px;\nbackground: #ffffff;\nborder: 1px dashed #94a3b8;\nborder-radius: 8px;\ntouch-action: none;\ncursor: crosshair;\n}\n.pen-sym-picks {\ndisplay: flex;\nflex-wrap: wrap;\ngap: 4px;\nmin-height: 38px;\nalign-items: center;\n}\n.pen-sym-hint {\ncolor: #64748b;\nfont: 13px/1.3 system-ui, sans-serif;\n}\n.pen-sym-actions {\ndisplay: flex;\njustify-content: space-between;\n}\n.pen-sym-actions button {\npadding: 6px 12px;\nborder: 1px solid #cbd5e1;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 14px/1 system-ui, sans-serif;\ncursor: pointer;\n}\n.pen-copy-toast {\nposition: absolute;\ntop: 46px;\nright: 8px;\nz-index: 6;\ndisplay: flex;\ngap: 8px;\nalign-items: center;\npadding: 6px 10px;\nbackground: #0f172a;\ncolor: #ffffff;\nborder-radius: 8px;\nfont: 13px/1.3 system-ui, sans-serif;\n}\n.pen-copy-toast button {\npadding: 2px 8px;\nborder: 1px solid #a7f3d0;\nborder-radius: 6px;\nbackground: transparent;\ncolor: #a7f3d0;\nfont: inherit;\ncursor: pointer;\n}\nhtml.hwq-eink .pen-symbol-bar,\nhtml.hwq-eink .pen-sym-palette {\nbox-shadow: none;\nborder-color: #000000;\n}";
 document.head.append(style);
 try {
 const savedEink = localStorage.getItem("pen:eink");
