@@ -148,6 +148,8 @@ let rectEpoch = 0;
 const bumpRectEpoch = () => { rectEpoch++; };
 window.addEventListener("scroll", bumpRectEpoch, { passive: true, capture: true });
 window.addEventListener("resize", bumpRectEpoch, { passive: true });
+window.visualViewport?.addEventListener("resize", bumpRectEpoch, { passive: true });
+window.visualViewport?.addEventListener("scroll", bumpRectEpoch, { passive: true });
 const isEmbeddedFrame = () => {
 try {
 return typeof window !== "undefined" && window.top !== undefined && window.self !== window.top;
@@ -173,7 +175,10 @@ lastPenActivity = performance.now();
 }
 }, { passive: true, capture: true });
 }
-window.addEventListener("blur", () => { penDown = false; });
+window.addEventListener("blur", () => {
+penDown = false;
+interruptInk();
+});
 function markPenSeen() {
 tools.penSeen = true;
 window.dispatchEvent(new CustomEvent("scholar:pen-detected"));
@@ -591,7 +596,7 @@ const ry = t.radiusY || 0;
 const pointerType =
 t.touchType === "stylus" ? "pen"
 : t.touchType === "direct" ? "touch"
-: ((t.force > 0 && t.force < 1) || (tools.penSeen && rx <= 4 && ry <= 4)) ? "pen" : "touch";
+: ((t.force > 0 && t.force < 1) || ((tools.penSeen || tools.fingers === "scroll") && rx <= 4 && ry <= 4)) ? "pen" : "touch";
 const down = type === "pointerdown" || type === "pointermove";
 return {
 type,
@@ -643,7 +648,10 @@ if (pid === activeId || pid === tapId) {
 handled = true;
 const pe = this.#touchAsPointer(e, t, type);
 if (cancelled) this.#cancel(pe);
-else this.#up(pe);
+else {
+if (pid === tapId) pe.preventDefault();
+this.#up(pe);
+}
 }
 }
 if (!handled && !e.touches.length && this.active && this.active.pointerId < 0) {
@@ -944,6 +952,8 @@ this.hoverAt = null;
 this.predictCanvas.hidden = true;
 }
 #up(e) {
+this.pointerDownPending = false;
+clearTimeout(this.pointerDownTimer);
 if (this.hoverPointer === e.pointerId) this.hoverPointer = null;
 if (e.pointerType === "pen") {
 penDown = false;
@@ -962,6 +972,7 @@ return;
 }
 const a = this.active;
 if (!a || a.pointerId !== e.pointerId) return;
+if (e.pointerId >= 0) try { this.canvas.releasePointerCapture(e.pointerId); } catch {}
 if (a.kind === "draw") this.#finishStroke();
 else if (a.kind === "erase") this.#finishErase();
 else if (a.kind === "space") this.#finishSpace();
@@ -976,11 +987,14 @@ this.el.dispatchEvent(new CustomEvent("scholar:swipe", { bubbles: true, detail: 
 }
 }
 #cancel(e) {
+this.pointerDownPending = false;
+clearTimeout(this.pointerDownTimer);
 if (e.pointerType === "pen") {
 penDown = false;
 lastPenActivity = performance.now();
 }
 const a = this.active;
+if (e.pointerId >= 0) try { this.canvas.releasePointerCapture(e.pointerId); } catch {}
 if (a?.kind === "space" && a.pointerId === e.pointerId) return this.#dropSpace();
 if (!a || a.pointerId !== e.pointerId || a.kind !== "draw") return this.#up(e);
 if (e.pointerType !== "touch") return this.#finishStroke(false);
@@ -5175,14 +5189,10 @@ const at = (e) => {
 const r = canvas.getBoundingClientRect();
 return [e.clientX - r.left, e.clientY - r.top];
 };
-canvas.addEventListener("pointerdown", (e) => {
-canvas.setPointerCapture?.(e.pointerId);
-live = [at(e)];
-strokes.push(live);
-});
-canvas.addEventListener("pointermove", (e) => {
-if (!live) return;
-const p = at(e);
+let symPointerDownPending = false;
+let symPointerDownTimer = null;
+let symTouchId = null;
+const drawTo = (p) => {
 const q = live[live.length - 1];
 live.push(p);
 ctx.strokeStyle = "#111827";
@@ -5192,15 +5202,69 @@ ctx.beginPath();
 ctx.moveTo(q[0], q[1]);
 ctx.lineTo(p[0], p[1]);
 ctx.stroke();
+};
+canvas.addEventListener("pointerdown", (e) => {
+if (e.pointerType !== "mouse") {
+symPointerDownPending = true;
+clearTimeout(symPointerDownTimer);
+symPointerDownTimer = setTimeout(() => { symPointerDownPending = false; }, 0);
+}
+symTouchId = null;
+try { canvas.setPointerCapture?.(e.pointerId); } catch {}
+live = [at(e)];
+strokes.push(live);
 });
-const end = () => {
+canvas.addEventListener("pointermove", (e) => {
+if (!live || symTouchId !== null) return;
+drawTo(at(e));
+});
+const end = (e) => {
+if (e?.pointerId >= 0) try { canvas.releasePointerCapture?.(e.pointerId); } catch {}
 if (!live) return;
 live = null;
+symTouchId = null;
 const found = recognizeSymbol(strokes, 6);
 picks.replaceChildren(...found.map(({ ch }) => h("button", { type: "button", class: "pen-symbol-pick", title: `Type ${ch}`, onclick: () => choose(ch) }, ch)));
 };
 canvas.addEventListener("pointerup", end);
 canvas.addEventListener("pointercancel", end);
+canvas.addEventListener("touchstart", (e) => {
+if (symPointerDownPending) {
+symPointerDownPending = false;
+clearTimeout(symPointerDownTimer);
+return;
+}
+if (live && symTouchId === null) return;
+const t = e.changedTouches[0];
+if (!t) return;
+if (e.cancelable) e.preventDefault();
+symTouchId = t.identifier;
+live = [at(t)];
+strokes.push(live);
+}, { passive: false });
+canvas.addEventListener("touchmove", (e) => {
+if (!live || symTouchId === null) return;
+for (const t of e.changedTouches) {
+if (t.identifier === symTouchId) {
+if (e.cancelable) e.preventDefault();
+drawTo(at(t));
+return;
+}
+}
+}, { passive: false });
+const endTouch = (e) => {
+if (symTouchId === null) return;
+for (const t of e.changedTouches) {
+if (t.identifier === symTouchId) {
+if (e.cancelable) e.preventDefault();
+end();
+return;
+}
+}
+if (!e.touches.length) end();
+};
+canvas.addEventListener("touchend", endTouch, { passive: false });
+canvas.addEventListener("touchcancel", endTouch, { passive: false });
 const el = h(
 "div",
 { class: "pen-sym-palette", role: "dialog", "aria-label": "Draw a symbol" },
@@ -8815,7 +8879,7 @@ window.PenSheet = PenSheet;
 }
 async function start() {
 const style = document.createElement("style");
-style.textContent = STYLES + ".pen-pad-btn[hidden] {\ndisplay: none !important;\n}\n.inkpad textarea.pen-type {\nposition: absolute;\nz-index: 4;\nbox-sizing: content-box;\nmargin: 0;\npadding: 0;\nborder: 0;\nborder-radius: 0;\nbackground: transparent;\noutline: 1.5px dashed rgba(4, 120, 87, 0.55);\noutline-offset: 4px;\nresize: none;\noverflow: hidden;\nwhite-space: pre-wrap;\noverflow-wrap: break-word;\ncaret-color: currentColor;\n}\nhtml[data-pen-tool=\"type\"] .inkpad:not(.readonly) canvas {\ncursor: text;\ntouch-action: pan-y;\n}\n.pen-pad-btn.pen-type-btn,\n.pen-pad-btn.pen-symbol-btn {\nmin-width: 30px;\nfont-weight: 600;\n}\n.pen-pad-btn.pen-symbol-btn {\nfont-family: \"Cambria Math\", \"Segoe UI Symbol\", serif;\nfont-size: 16px;\n}\n.pen-pad-btn.pen-type-btn[aria-pressed=\"true\"],\n.pen-pad-btn.pen-symbol-btn[aria-pressed=\"true\"] {\nbackground: #ecfdf5;\nborder-color: #047857;\ncolor: #047857;\n}\n.pen-symbol-bar {\nposition: absolute;\nz-index: 5;\ndisplay: flex;\nflex-wrap: wrap;\ngap: 4px;\nmax-width: 260px;\npadding: 4px;\nbackground: #ffffff;\nborder: 1px solid #cbd5e1;\nborder-radius: 10px;\nbox-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);\n}\n.pen-symbol-bar button,\n.pen-sym-picks button {\nmin-width: 38px;\nheight: 38px;\npadding: 0 8px;\nborder: 1px solid #e2e8f0;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 21px/1 \"Cambria Math\", \"Segoe UI Symbol\", \"Apple Symbols\", serif;\ncursor: pointer;\n}\n.pen-symbol-bar button[aria-pressed=\"true\"] {\nborder-color: #047857;\nbackground: #ecfdf5;\n}\n.pen-symbol-bar .pen-symbol-ink,\n.pen-symbol-bar .pen-symbol-ai {\nfont: 14px/1 system-ui, sans-serif;\n}\n.pen-symbol-wait {\npadding: 8px;\ncolor: #334155;\nfont: 14px/1.3 system-ui, sans-serif;\n}\n.pen-sym-palette {\nposition: fixed;\nz-index: 2147483000;\ndisplay: grid;\ngap: 8px;\nwidth: 224px;\npadding: 8px;\nbackground: #ffffff;\nborder: 1px solid #cbd5e1;\nborder-radius: 12px;\nbox-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);\n}\n.pen-sym-canvas {\nwidth: 206px;\nheight: 206px;\nbackground: #ffffff;\nborder: 1px dashed #94a3b8;\nborder-radius: 8px;\ntouch-action: none;\ncursor: crosshair;\n}\n.pen-sym-picks {\ndisplay: flex;\nflex-wrap: wrap;\ngap: 4px;\nmin-height: 38px;\nalign-items: center;\n}\n.pen-sym-hint {\ncolor: #64748b;\nfont: 13px/1.3 system-ui, sans-serif;\n}\n.pen-sym-actions {\ndisplay: flex;\njustify-content: space-between;\n}\n.pen-sym-actions button {\npadding: 6px 12px;\nborder: 1px solid #cbd5e1;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 14px/1 system-ui, sans-serif;\ncursor: pointer;\n}\n.pen-copy-toast {\nposition: absolute;\ntop: 46px;\nright: 8px;\nz-index: 6;\ndisplay: flex;\ngap: 8px;\nalign-items: center;\npadding: 6px 10px;\nbackground: #0f172a;\ncolor: #ffffff;\nborder-radius: 8px;\nfont: 13px/1.3 system-ui, sans-serif;\n}\n.pen-copy-toast button {\npadding: 2px 8px;\nborder: 1px solid #a7f3d0;\nborder-radius: 6px;\nbackground: transparent;\ncolor: #a7f3d0;\nfont: inherit;\ncursor: pointer;\n}\nhtml.hwq-eink .pen-symbol-bar,\nhtml.hwq-eink .pen-sym-palette {\nbox-shadow: none;\nborder-color: #000000;\n}";
+style.textContent = STYLES + "html, body {\noverscroll-behavior-y: contain;\n}\n.inkpad {\nuser-select: none;\n-webkit-user-select: none;\n}\n.pen-bar, .pen-task-topbar {\ntouch-action: manipulation;\n}\n.pen-pad-btn[hidden] {\ndisplay: none !important;\n}\n.inkpad textarea.pen-type {\nposition: absolute;\nz-index: 4;\nbox-sizing: content-box;\nmargin: 0;\npadding: 0;\nborder: 0;\nborder-radius: 0;\nbackground: transparent;\noutline: 1.5px dashed rgba(4, 120, 87, 0.55);\noutline-offset: 4px;\nresize: none;\noverflow: hidden;\nwhite-space: pre-wrap;\noverflow-wrap: break-word;\ncaret-color: currentColor;\nuser-select: text;\n-webkit-user-select: text;\n}\nhtml[data-pen-tool=\"type\"] .inkpad:not(.readonly) canvas {\ncursor: text;\ntouch-action: pan-y;\n}\n.pen-pad-btn.pen-type-btn,\n.pen-pad-btn.pen-symbol-btn {\nmin-width: 30px;\nfont-weight: 600;\n}\n.pen-pad-btn.pen-symbol-btn {\nfont-family: \"Cambria Math\", \"Segoe UI Symbol\", serif;\nfont-size: 16px;\n}\n.pen-pad-btn.pen-type-btn[aria-pressed=\"true\"],\n.pen-pad-btn.pen-symbol-btn[aria-pressed=\"true\"] {\nbackground: #ecfdf5;\nborder-color: #047857;\ncolor: #047857;\n}\n.pen-symbol-bar {\nposition: absolute;\nz-index: 5;\ndisplay: flex;\nflex-wrap: wrap;\ngap: 4px;\nmax-width: 260px;\npadding: 4px;\nbackground: #ffffff;\nborder: 1px solid #cbd5e1;\nborder-radius: 10px;\nbox-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);\n}\n.pen-symbol-bar button,\n.pen-sym-picks button {\nmin-width: 38px;\nheight: 38px;\npadding: 0 8px;\nborder: 1px solid #e2e8f0;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 21px/1 \"Cambria Math\", \"Segoe UI Symbol\", \"Apple Symbols\", serif;\ncursor: pointer;\n}\n.pen-symbol-bar button[aria-pressed=\"true\"] {\nborder-color: #047857;\nbackground: #ecfdf5;\n}\n.pen-symbol-bar .pen-symbol-ink,\n.pen-symbol-bar .pen-symbol-ai {\nfont: 14px/1 system-ui, sans-serif;\n}\n.pen-symbol-wait {\npadding: 8px;\ncolor: #334155;\nfont: 14px/1.3 system-ui, sans-serif;\n}\n.pen-sym-palette {\nposition: fixed;\nz-index: 2147483000;\ndisplay: grid;\ngap: 8px;\nwidth: 224px;\npadding: 8px;\nbackground: #ffffff;\nborder: 1px solid #cbd5e1;\nborder-radius: 12px;\nbox-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);\n}\n.pen-sym-canvas {\nwidth: 206px;\nheight: 206px;\nbackground: #ffffff;\nborder: 1px dashed #94a3b8;\nborder-radius: 8px;\ntouch-action: none;\ncursor: crosshair;\n}\n.pen-sym-picks {\ndisplay: flex;\nflex-wrap: wrap;\ngap: 4px;\nmin-height: 38px;\nalign-items: center;\n}\n.pen-sym-hint {\ncolor: #64748b;\nfont: 13px/1.3 system-ui, sans-serif;\n}\n.pen-sym-actions {\ndisplay: flex;\njustify-content: space-between;\n}\n.pen-sym-actions button {\npadding: 6px 12px;\nborder: 1px solid #cbd5e1;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 14px/1 system-ui, sans-serif;\ncursor: pointer;\n}\n.pen-copy-toast {\nposition: absolute;\ntop: 46px;\nright: 8px;\nz-index: 6;\ndisplay: flex;\ngap: 8px;\nalign-items: center;\npadding: 6px 10px;\nbackground: #0f172a;\ncolor: #ffffff;\nborder-radius: 8px;\nfont: 13px/1.3 system-ui, sans-serif;\n}\n.pen-copy-toast button {\npadding: 2px 8px;\nborder: 1px solid #a7f3d0;\nborder-radius: 6px;\nbackground: transparent;\ncolor: #a7f3d0;\nfont: inherit;\ncursor: pointer;\n}\nhtml.hwq-eink .pen-symbol-bar,\nhtml.hwq-eink .pen-sym-palette {\nbox-shadow: none;\nborder-color: #000000;\n}";
 document.head.append(style);
 try {
 const savedEink = localStorage.getItem("pen:eink");
@@ -8882,14 +8946,16 @@ restoreControls(saved.typed);
 document.addEventListener("input", (e) => e.target.name && (maybeAutoStartTimer(), save(), refreshTools()));
 document.addEventListener("change", (e) => e.target.name && e.target.localName !== "pen-input" && (maybeAutoStartTimer(), save(), refreshTools()));
 let menusClosedAt = -1;
-document.addEventListener("pointerdown", (e) => {
+const dismissMenusOutside = (e) => {
 if ((menuOpen || navOpen) && !e.target?.closest?.("pen-toolbar")) {
 menusClosedAt = e.timeStamp;
 menuOpen = false;
 navOpen = false;
 refreshTools();
 }
-});
+};
+document.addEventListener("pointerdown", dismissMenusOutside);
+document.addEventListener("touchstart", dismissMenusOutside, { passive: true });
 let refitTimer = 0;
 window.addEventListener("resize", () => {
 if (!focusMode) return;
