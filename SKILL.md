@@ -153,11 +153,20 @@ By default (`mode="coach"`), **`pen-sheet` does not trap the AI in a rigid 4-ver
 | Platform / Workflow | How to deliver & grade |
 |---|---|
 | **Claude Artifacts** | Inline the runtime (`npx pen-sheet inline sheet.html -o artifact.html` or `python scripts/inline_pen.py`) and publish with `capabilities: {sample: {images: true}, downloads: true}` (see below). Grades in-page on the viewer's own Claude account, with >4-image auto-batching. |
-| **ChatGPT / Gemini (zero-backend BYOK)** | Open the HTML file directly or host on GitHub Pages. Tap **⚙ → 🤖 Grader setup** to paste an OpenAI, Gemini, or Anthropic API key (stored only in browser `localStorage`) — live grading + follow-up chat with no server. |
-| **ChatGPT / Gemini (chat copy-paste)** | Tap **📋 Copy for AI** on any worksheet (even inside a Claude Artifact!) to copy the combined Answer Sheet PNG + coaching prompt and paste straight into ChatGPT or Gemini. See `examples/chatgpt-instructions.md` for a ready-to-paste Custom GPT / Project prompt. |
+| **Any AI chat, no key (ChatGPT, Gemini, Grok, Claude)** | **⚙ → 💾 Save work (PDF)**, then attach the PDF to the chat and ask it to grade the work. The PDF ends with a *For the checker* page (see below), so nothing else needs pasting. **📋 Copy for AI** gives the answer-sheet image and the same grading prompt to paste instead. Both work inside a claude.ai artifact. See `examples/chatgpt-instructions.md` for a ready-to-paste Custom GPT / Project prompt. |
+| **ChatGPT / Gemini / Grok with the student's own key** | Open the standalone HTML file directly or host it (GitHub Pages). Tap **⚙ → 🤖 Grader setup** and pick OpenAI (ChatGPT), Google Gemini, xAI (Grok), Anthropic (Claude), or any OpenAI-compatible service (OpenRouter, Mistral, DeepSeek, a local Ollama or LM Studio). Grading and follow-up chat run in the page with no server. The key stays in that browser. The page uses the provider's newest model unless a model is named. This route does not work inside a claude.ai artifact, which has no network. |
 | **Coding Agent (Claude Code / Codex)** | Run `npx pen-sheet serve sheet.html --mode agent` (optionally expose over HTTPS via `tailscale funnel 8765`), then grade with `npx pen-sheet wait` and `npx pen-sheet reply`. |
 | **Native PDF / Notes Round-Trip** | Tap **📄 Download PDF** to export an A4 worksheet PDF, write in Boox NeoReader/Notes, GoodNotes, or reMarkable, then tap **📎 Upload PDF / PNG** to grade it right back on the page. |
 | **Hosted HTTPS Endpoint** | Set `<pen-submit endpoint="https://your-grader.workers.dev/grade">` (see `examples/cloudflare-worker.js`). |
+
+### Delivering a quiz
+
+A quiz reaches students who use different AIs, so hand over two things:
+
+- **The claude.ai link** (when you published with the Artifact tool). Students signed in to Claude hand in on the page and get feedback there.
+- **The standalone HTML file** from `npx pen-sheet inline`. Anyone can open it in a browser, connect their own ChatGPT, Gemini or Grok key in Grader setup, or save their work as one PDF for any AI chat.
+
+Say in one line each who should use which. When a hand-in can't reach a grader (no Claude account, permission declined, usage limit), the page offers **💾 Save work (PDF)** and **📝 Copy grading prompt**, so every student can still get feedback. In `exam` mode, Copy for AI stays hidden while the exam runs, and these two options still appear when a hand-in can't be graded.
 
 ### Publishing to claude.ai (Artifact tool)
 
@@ -177,6 +186,8 @@ A page published with the Artifact tool cannot call the Claude API or download a
 Whoever checks it has two ways:
 
 - Open the quiz and choose **⚙ → 📂 Open saved work** (or **📂 Open student's work** in Teacher review) with the PDF. The page restores the handwriting, typed answers, grades and red-pen marks, ready to hand in or review.
-- Attach the PDF to a chat with Claude or another AI and ask it to check the work.
+- Attach the PDF to a chat with ChatGPT, Gemini, Grok, Claude or another AI and ask it to grade the work.
+
+The last page, **For the checker**, tells any AI or teacher how to check the work. It holds the author's `prompt` instructions, the grading mode, each question's points and criteria, the student's typed answers and confidence, and a reply format: a table of what it read, verdicts and points, then feedback per question and a total. Every page also carries an invisible text layer, so a chat that only extracts a PDF's text still gets the questions and typed answers. **📄 Download PDF** (the blank sheet to write on in a notes app) ends with the same page.
 
 Open saved work also accepts the older `.pen.json` files.

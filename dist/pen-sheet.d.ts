@@ -56,7 +56,7 @@ export interface GradeResponse {
 }
 
 export type GradingMode = "coach" | "free" | "strict";
-export type GraderProvider = "auto" | "openai" | "anthropic" | "gemini" | "endpoint";
+export type GraderProvider = "auto" | "openai" | "anthropic" | "gemini" | "xai" | "compatible" | "endpoint";
 
 export interface PenSheetConfig {
   endpoint?: string | null;
@@ -68,6 +68,8 @@ export interface PenSheetConfig {
   provider?: GraderProvider | null;
   apiKey?: string | null;
   model?: string | null;
+  /** Base URL of an OpenAI-compatible service, for provider "compatible" (e.g. https://openrouter.ai/api/v1). */
+  baseUrl?: string | null;
   maxImagesPerCall?: number | null;
   grader?: ((payload: { content: unknown[]; submission: PenSubmission | null; expects: unknown }) => Promise<GradeResponse | string> | GradeResponse | string) | null;
 }
@@ -127,6 +129,6 @@ declare global {
   interface Window {
     PenSheet?: PenSheetAPI;
     PenInput?: PenSheetAPI;
-    penSheetConfig?: Pick<PenSheetConfig, "endpoint" | "headers" | "agentName" | "mode" | "prompt" | "provider" | "apiKey" | "model">;
+    penSheetConfig?: Pick<PenSheetConfig, "endpoint" | "headers" | "agentName" | "mode" | "prompt" | "provider" | "apiKey" | "model" | "baseUrl">;
   }
 }

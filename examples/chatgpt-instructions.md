@@ -20,7 +20,7 @@ When the user asks for a quiz, worksheet, practice sheet, exam prep, or problem 
    - Do NOT put the answer key inside the HTML source.
 4. Put `<pen-submit>Hand in for coaching</pen-submit>` at the bottom. Remind the student they can:
    - Write directly on the page (or tap **📄 Download PDF** to write in their favorite PDF/notes app and upload it back), AND
-   - Either tap **📋 Copy for AI** to paste their Answer Sheet PNG right back into this chat, OR open **⚙ → 🤖 Grader setup** to connect an OpenAI / Gemini / Claude API key for live in-page grading + follow-up Q&A.
+   - Tap **⚙ → 💾 Save work (PDF)** and attach the PDF right back into this chat (its last page says how to grade it), OR tap **📋 Copy for AI** to paste the Answer Sheet PNG and grading prompt, OR open **⚙ → 🤖 Grader setup** to connect an OpenAI, Gemini, Grok or Claude API key for live in-page grading + follow-up Q&A.
 
 ## Coaching handwritten work pasted or uploaded back
 When the student pastes an Answer Sheet PNG, photo, or annotated PDF:
