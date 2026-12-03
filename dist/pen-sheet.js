@@ -1708,7 +1708,6 @@ lead !== undefined ? lead : m !== "*" || /\S/.test(s[at - 1] ?? "") ? "" : m,
 return { SYMBOLS, esc, texToHtml, texToWords, speakable };
 })();
 const __mod_symbols = (() => {
-const { SYMBOLS } = __mod_tex;
 // Doodled symbols to text, offline. Templates are point clouds taken from the outlines of the device's own glyphs
 // (plus a few drawn shapes people doodle differently from the glyph, like a pentagram star), matched with $P
 // (Vatavu, Anthony & Wobbrock 2012), which ignores stroke order and direction.
@@ -1718,23 +1717,6 @@ const CLOUD_N = 32;
 const EVEN_OUT = 0.85;
 // Two type styles per symbol: a math face and a plain sans, since hands draw somewhere between them.
 const GLYPH_FONTS = ['"Cambria Math", "STIX Two Math", "Noto Sans Math", "Apple Symbols", serif', '"Segoe UI Symbol", "Segoe UI", "Helvetica Neue", Roboto, "DejaVu Sans", sans-serif'];
-// [character, LaTeX command]; an empty command keeps the character itself in LaTeX.
-const SYMBOL_TABLE = [
-  ["α", "\\alpha"], ["β", "\\beta"], ["γ", "\\gamma"], ["δ", "\\delta"], ["ε", "\\varepsilon"], ["ζ", "\\zeta"], ["η", "\\eta"],
-  ["θ", "\\theta"], ["λ", "\\lambda"], ["μ", "\\mu"], ["π", "\\pi"], ["ρ", "\\rho"], ["σ", "\\sigma"], ["τ", "\\tau"],
-  ["φ", "\\varphi"], ["χ", "\\chi"], ["ψ", "\\psi"], ["ω", "\\omega"], ["Γ", "\\Gamma"], ["Δ", "\\Delta"], ["Θ", "\\Theta"],
-  ["Λ", "\\Lambda"], ["Π", "\\Pi"], ["Σ", "\\Sigma"], ["Φ", "\\Phi"], ["Ψ", "\\Psi"], ["Ω", "\\Omega"],
-  ["∑", "\\sum"], ["∏", "\\prod"], ["∫", "\\int"], ["∮", "\\oint"], ["∂", "\\partial"], ["∇", "\\nabla"], ["√", "\\sqrt{}"],
-  ["∞", "\\infty"], ["≈", "\\approx"], ["≠", "\\neq"], ["≤", "\\leq"], ["≥", "\\geq"], ["≡", "\\equiv"], ["∝", "\\propto"],
-  ["±", "\\pm"], ["×", "\\times"], ["÷", "\\div"], ["·", "\\cdot"], ["°", "^{\\circ}"], ["∠", "\\angle"], ["⊥", "\\perp"],
-  ["∥", "\\parallel"], ["∴", "\\therefore"], ["∵", "\\because"],
-  ["∈", "\\in"], ["∉", "\\notin"], ["⊂", "\\subset"], ["⊆", "\\subseteq"], ["⊃", "\\supset"], ["∪", "\\cup"], ["∩", "\\cap"],
-  ["∅", "\\emptyset"], ["∀", "\\forall"], ["∃", "\\exists"], ["¬", "\\neg"], ["∧", "\\land"], ["∨", "\\lor"],
-  ["→", "\\to"], ["←", "\\leftarrow"], ["↑", "\\uparrow"], ["↓", "\\downarrow"], ["↔", "\\leftrightarrow"],
-  ["⇒", "\\Rightarrow"], ["⇔", "\\Leftrightarrow"], ["↦", "\\mapsto"],
-  ["✓", "\\checkmark"], ["✗", ""], ["★", "\\star"], ["♥", "\\heartsuit"], ["☺", ""], ["⚡", ""], ["☀", ""], ["♪", ""],
-  ["△", "\\triangle"], ["□", "\\square"], ["○", "\\circ"], ["◇", "\\diamond"],
-];
 // Shapes people draw differently from the printed glyph: polylines in a 0..10 box, one array per stroke.
 const DRAWN = {
   "★": [[[2, 10], [5, 0], [8, 10], [0, 3.6], [10, 3.6], [2, 10]]],
@@ -1760,6 +1742,12 @@ const DRAWN = {
 // Other common ways of drawing a symbol.
 const DRAWN_MORE = {
   "∑": [[[[9, 0], [0, 0.6], [7.5, 5.5], [2.5, 10], [10, 9.8]]]],
+  // Arrows as a shaft and a separate head, the way hands draw them (the printed ↑ looks like †).
+  "↑": [[[[5, 10], [5, 0]], [[1.8, 3.4], [5, 0], [8.2, 3.4]]]],
+  "↓": [[[[5, 0], [5, 10]], [[1.8, 6.6], [5, 10], [8.2, 6.6]]]],
+  // θ as an upright oval with a bar; α as a loop with a tail.
+  "θ": [[Array.from({ length: 25 }, (_, i) => [5 + 3.2 * Math.cos((i / 24) * 2 * Math.PI), 5 + 5 * Math.sin((i / 24) * 2 * Math.PI)]), [[1.8, 5], [8.2, 5]]]],
+  "α": [[Array.from({ length: 21 }, (_, i) => [4.5 + 4 * Math.cos(0.25 + (i / 20) * (2 * Math.PI - 0.5)), 5 - 3.5 * Math.sin(0.25 + (i / 20) * (2 * Math.PI - 0.5))]).concat([[10, 9]])]],
 };
 let symbolTemplates = null;
 function resample(strokes, n) {
@@ -1799,6 +1787,26 @@ function normalizeCloud(points) {
   return { cloud: scaled.map(([x, y]) => [x - cx, y - cy]), aspect: (x1 - x0) / ((y1 - y0) || 1e-6) };
 }
 // Farthest-point sampling spreads n points evenly over a glyph's outline pixels.
+const missingPrints = new Map();
+function inkPrint(data) {
+  let h = 0;
+  for (let i = 3; i < data.length; i += 4) if (data[i] > 110) h = (h * 31 + i) % 2147483647;
+  return h;
+}
+// What this font draws for a character it does not have.
+function missingPrint(font) {
+  if (!missingPrints.has(font)) {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 120;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.font = `84px ${font}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String.fromCodePoint(0x10fffd), 60, 60);
+    missingPrints.set(font, inkPrint(ctx.getImageData(0, 0, 120, 120).data));
+  }
+  return missingPrints.get(font);
+}
 function glyphCloud(ch, font) {
   const S = 120;
   const canvas = document.createElement("canvas");
@@ -1810,6 +1818,7 @@ function glyphCloud(ch, font) {
   ctx.textBaseline = "middle";
   ctx.fillText(ch, S / 2, S / 2);
   const { data } = ctx.getImageData(0, 0, S, S);
+  if (inkPrint(data) === missingPrint(font)) return null;
   const on = (x, y) => x >= 0 && y >= 0 && x < S && y < S && data[(y * S + x) * 4 + 3] > 110;
   const edge = [];
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (on(x, y) && !(on(x - 1, y) && on(x + 1, y) && on(x, y - 1) && on(x, y + 1))) edge.push([x, y]);
@@ -1875,7 +1884,21 @@ function recognizeSymbol(strokes, limit = 6) {
     const score = greedyMatch(cloud, t.cloud) * (1 + 0.25 * Math.min(skew, 2)) * (t.mine ? 0.85 : 1);
     if (!best.has(t.ch) || score < best.get(t.ch)) best.set(t.ch, score);
   }
-  return [...best].sort((a, b) => a[1] - b[1]).slice(0, limit).map(([ch, score]) => ({ ch, score }));
+  // Rarer symbols need a clearer match to outrank everyday ones (↑ before †).
+  const ranked = [...best].map(([ch, score]) => [ch, score * (COMMON.has(ch) ? 1 : RARE_COST)]).sort((a, b) => a[1] - b[1]);
+  // Look-alikes (∩ ⋂, ○ ●, Δ △ ▲) share the same doodle: the usual one leads, and the family takes two places at most.
+  const out = [];
+  for (const [ch, score] of ranked) {
+    const family = FAMILY_OF.get(ch);
+    if (!family) out.push({ ch, score });
+    else {
+      const shown = out.filter((o) => family.includes(o.ch)).map((o) => o.ch);
+      const next = !shown.length && best.has(family[0]) ? family[0] : shown.length === 1 && !shown.includes(ch) ? ch : null;
+      if (next) out.push({ ch: next, score });
+    }
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 // A symbol the person picks from the choices teaches the recognizer their hand (kept in this browser only).
 const USER_KEY = "pen:symbols";
@@ -1916,48 +1939,359 @@ function warmSymbols() {
   if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 1500 });
   else setTimeout(run, 50);
 }
-const LATEX = new Map(SYMBOL_TABLE.filter(([, cmd]) => cmd).map(([ch, cmd]) => [ch, cmd]));
-for (const [name, ch] of Object.entries(SYMBOLS)) if (!LATEX.has(ch) && name.length > 1 && ch.trim()) LATEX.set(ch, `\\${name}`);
-const RAISED = "⁰¹²³⁴⁵⁶⁷⁸⁹";
-const LOWERED = "₀₁₂₃₄₅₆₇₈₉";
-// Plain text to LaTeX: each symbol by its command, and runs of raised or lowered digits as ^{…} and _{…}.
-function toLatex(text) {
-  const chars = [...String(text)];
+// ——— LaTeX ⇄ Unicode ———
+// One table drives typing (\sum_{i=1}^{n} becomes ∑ᵢ₌₁ⁿ), copying back to LaTeX, and the symbols the doodle
+// recognizer offers. Names listed first win when a character is turned back into LaTeX.
+const cp = (n) => String.fromCodePoint(n);
+const COMMANDS = {
+  // Greek
+  alpha: "α", beta: "β", gamma: "γ", delta: "δ", varepsilon: "ε", epsilon: "ϵ", zeta: "ζ", eta: "η", theta: "θ", vartheta: "ϑ",
+  iota: "ι", kappa: "κ", lambda: "λ", mu: "μ", nu: "ν", xi: "ξ", omicron: "ο", pi: "π", varpi: "ϖ", rho: "ρ", varrho: "ϱ",
+  sigma: "σ", varsigma: "ς", tau: "τ", upsilon: "υ", varphi: "φ", phi: "ϕ", chi: "χ", psi: "ψ", omega: "ω",
+  Gamma: "Γ", Delta: "Δ", Theta: "Θ", Lambda: "Λ", Xi: "Ξ", Pi: "Π", Sigma: "Σ", Upsilon: "Υ", Phi: "Φ", Psi: "Ψ", Omega: "Ω",
+  aleph: "ℵ", beth: "ℶ", gimel: "ℷ",
+  // Big operators
+  sum: "∑", prod: "∏", coprod: "∐", int: "∫", iint: "∬", iiint: "∭", oint: "∮", bigcup: "⋃", bigcap: "⋂", bigvee: "⋁", bigwedge: "⋀",
+  bigoplus: "⨁", bigotimes: "⨂",
+  // Binary operations
+  pm: "±", mp: "∓", times: "×", div: "÷", cdot: "·", ast: "∗", star: "⋆", circ: "∘", bullet: "∙", oplus: "⊕", ominus: "⊖",
+  otimes: "⊗", oslash: "⊘", odot: "⊙", dagger: "†", ddagger: "‡", cap: "∩", cup: "∪", uplus: "⊎", sqcap: "⊓", sqcup: "⊔",
+  vee: "∨", lor: "∨", wedge: "∧", land: "∧", setminus: "∖", wr: "≀", diamond: "⋄", triangleleft: "◁", triangleright: "▷",
+  // Relations
+  leq: "≤", le: "≤", geq: "≥", ge: "≥", neq: "≠", ne: "≠", equiv: "≡", approx: "≈", cong: "≅", sim: "∼", simeq: "≃",
+  propto: "∝", ll: "≪", gg: "≫", prec: "≺", succ: "≻", preceq: "⪯", succeq: "⪰", subset: "⊂", supset: "⊃", subseteq: "⊆",
+  supseteq: "⊇", nsubseteq: "⊈", subsetneq: "⊊", sqsubseteq: "⊑", sqsupseteq: "⊒", in: "∈", ni: "∋", notin: "∉",
+  vdash: "⊢", dashv: "⊣", models: "⊨", perp: "⊥", mid: "∣", parallel: "∥", nparallel: "∦", asymp: "≍", doteq: "≐",
+  bowtie: "⋈", nless: "≮", ngtr: "≯", nleq: "≰", ngeq: "≱", nsim: "≁", ncong: "≇", lesssim: "≲", gtrsim: "≳",
+  // Arrows
+  to: "→", rightarrow: "→", leftarrow: "←", gets: "←", uparrow: "↑", downarrow: "↓", leftrightarrow: "↔", updownarrow: "↕",
+  Rightarrow: "⇒", Leftarrow: "⇐", Uparrow: "⇑", Downarrow: "⇓", Leftrightarrow: "⇔", implies: "⟹", impliedby: "⟸", iff: "⟺",
+  mapsto: "↦", longrightarrow: "⟶", longleftarrow: "⟵", longleftrightarrow: "⟷", longmapsto: "⟼", hookrightarrow: "↪",
+  hookleftarrow: "↩", nearrow: "↗", searrow: "↘", swarrow: "↙", nwarrow: "↖", rightleftharpoons: "⇌", leftrightarrows: "⇆",
+  rightleftarrows: "⇄", circlearrowleft: "↺", circlearrowright: "↻", leadsto: "⇝", nrightarrow: "↛", nleftarrow: "↚",
+  // Logic, sets and other symbols
+  forall: "∀", exists: "∃", nexists: "∄", neg: "¬", lnot: "¬", top: "⊤", bot: "⊥", therefore: "∴", because: "∵",
+  emptyset: "∅", varnothing: "∅", infty: "∞", partial: "∂", nabla: "∇", hbar: "ℏ", ell: "ℓ", Re: "ℜ", Im: "ℑ", wp: "℘",
+  angle: "∠", measuredangle: "∡", triangle: "△", square: "□", blacksquare: "■", Box: "□", Diamond: "◇", lozenge: "◊",
+  prime: "′", degree: "°", surd: "√", checkmark: "✓", qed: "∎", diamondsuit: "♢", heartsuit: "♡", clubsuit: "♣",
+  spadesuit: "♠", flat: "♭", sharp: "♯", natural: "♮", S: "§", P: "¶", dag: "†", ddag: "‡", copyright: "©", pounds: "£",
+  euro: "€", ldots: "…", dots: "…", cdots: "⋯", vdots: "⋮", ddots: "⋱", langle: "⟨", rangle: "⟩", lceil: "⌈", rceil: "⌉",
+  lfloor: "⌊", rfloor: "⌋", Vert: "‖", lightning: "↯", complement: "∁", mho: "℧", eth: "ð", smile: "⌣", frown: "⌢",
+  // Spacing and escaped characters
+  quad: " ", qquad: "  ", ",": " ", ";": " ", ":": " ", "!": "", " ": " ", "%": "%", "&": "&", "#": "#", $: "$", _: "_",
+  "{": "{", "}": "}", "|": "‖", backslash: "\\",
+};
+// Words LaTeX sets upright, such as \sin and \lim: typed as the word.
+const FUNCTIONS = "sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh log ln lg exp lim liminf limsup max min sup inf det gcd lcm deg arg dim ker hom Pr mod bmod".split(" ");
+// Commands that only steer layout and print nothing.
+const SILENT = new Set("left right big Big bigg Bigg bigl bigr Bigl Bigr displaystyle textstyle limits nolimits mathstrut".split(" "));
+// Math alphabets: [first capital, first small letter, first digit, the letters Unicode keeps elsewhere].
+const ALPHABETS = {
+  mathbb: [0x1d538, 0x1d552, 0x1d7d8, { C: "ℂ", H: "ℍ", N: "ℕ", P: "ℙ", Q: "ℚ", R: "ℝ", Z: "ℤ" }],
+  mathcal: [0x1d49c, 0x1d4b6, 0, { B: "ℬ", E: "ℰ", F: "ℱ", H: "ℋ", I: "ℐ", L: "ℒ", M: "ℳ", R: "ℛ", e: "ℯ", g: "ℊ", o: "ℴ" }],
+  mathfrak: [0x1d504, 0x1d51e, 0, { C: "ℭ", H: "ℌ", I: "ℑ", R: "ℜ", Z: "ℨ" }],
+  mathbf: [0x1d400, 0x1d41a, 0x1d7ce, {}],
+  mathit: [0x1d434, 0x1d44e, 0, { h: "ℎ" }],
+  mathsf: [0x1d5a0, 0x1d5ba, 0x1d7e2, {}],
+  mathtt: [0x1d670, 0x1d68a, 0x1d7f6, {}],
+};
+function inAlphabet(name, ch) {
+  const [upper, lower, digit, kept] = ALPHABETS[name];
+  if (kept[ch]) return kept[ch];
+  if (/[A-Z]/.test(ch)) return cp(upper + ch.charCodeAt(0) - 65);
+  if (/[a-z]/.test(ch)) return cp(lower + ch.charCodeAt(0) - 97);
+  if (/[0-9]/.test(ch) && digit) return cp(digit + ch.charCodeAt(0) - 48);
+  return ch;
+}
+// Accents become combining marks after each character they sit on.
+const ACCENTS = { vec: 0x20d7, hat: 0x302, widehat: 0x302, bar: 0x304, overline: 0x305, dot: 0x307, ddot: 0x308, tilde: 0x303, widetilde: 0x303, check: 0x30c, breve: 0x306, acute: 0x301, grave: 0x300, mathring: 0x30a, underline: 0x332 };
+const PLAIN = new Set("text textrm textit textbf mathrm operatorname mbox textnormal".split(" "));
+const RAISED = { 0: "⁰", 1: "¹", 2: "²", 3: "³", 4: "⁴", 5: "⁵", 6: "⁶", 7: "⁷", 8: "⁸", 9: "⁹", "+": "⁺", "-": "⁻", "−": "⁻", "=": "⁼", "(": "⁽", ")": "⁾", a: "ᵃ", b: "ᵇ", c: "ᶜ", d: "ᵈ", e: "ᵉ", f: "ᶠ", g: "ᵍ", h: "ʰ", i: "ⁱ", j: "ʲ", k: "ᵏ", l: "ˡ", m: "ᵐ", n: "ⁿ", o: "ᵒ", p: "ᵖ", r: "ʳ", s: "ˢ", t: "ᵗ", u: "ᵘ", v: "ᵛ", w: "ʷ", x: "ˣ", y: "ʸ", z: "ᶻ", A: "ᴬ", B: "ᴮ", D: "ᴰ", E: "ᴱ", G: "ᴳ", H: "ᴴ", I: "ᴵ", J: "ᴶ", K: "ᴷ", L: "ᴸ", M: "ᴹ", N: "ᴺ", O: "ᴼ", P: "ᴾ", R: "ᴿ", T: "ᵀ", U: "ᵁ", V: "ⱽ", W: "ᵂ", "α": "ᵅ", "β": "ᵝ", "γ": "ᵞ", "δ": "ᵟ", "ε": "ᵋ", "θ": "ᶿ", "ι": "ᶥ", "φ": "ᵠ", "χ": "ᵡ", "∘": "°" };
+const LOWERED = { 0: "₀", 1: "₁", 2: "₂", 3: "₃", 4: "₄", 5: "₅", 6: "₆", 7: "₇", 8: "₈", 9: "₉", "+": "₊", "-": "₋", "−": "₋", "=": "₌", "(": "₍", ")": "₎", a: "ₐ", e: "ₑ", h: "ₕ", i: "ᵢ", j: "ⱼ", k: "ₖ", l: "ₗ", m: "ₘ", n: "ₙ", o: "ₒ", p: "ₚ", r: "ᵣ", s: "ₛ", t: "ₜ", u: "ᵤ", v: "ᵥ", x: "ₓ", "β": "ᵦ", "γ": "ᵧ", "ρ": "ᵨ", "φ": "ᵩ", "χ": "ᵪ" };
+const VULGAR = { "1/2": "½", "1/3": "⅓", "2/3": "⅔", "1/4": "¼", "3/4": "¾", "1/5": "⅕", "2/5": "⅖", "3/5": "⅗", "4/5": "⅘", "1/6": "⅙", "5/6": "⅚", "1/7": "⅐", "1/8": "⅛", "3/8": "⅜", "5/8": "⅝", "7/8": "⅞", "1/9": "⅑", "1/10": "⅒" };
+const ROOTS = { 3: "∛", 4: "∜" };
+// ASCII spellings people type without LaTeX.
+const ASCII = [["<=>", "⇔"], ["<->", "↔"], ["->", "→"], ["<-", "←"], ["=>", "⇒"], ["<=", "≤"], [">=", "≥"], ["!=", "≠"], ["+-", "±"], ["~=", "≈"]];
+// One argument: a {group}, a \command, or a single character (a run of digits, so 2^10 reads as 2¹⁰).
+function readArg(src, i) {
+  while (src[i] === " ") i++;
+  if (src[i] === "{") {
+    let depth = 0;
+    for (let j = i; j < src.length; j++) {
+      if (src[j] === "{") depth++;
+      else if (src[j] === "}" && --depth === 0) return { raw: src.slice(i + 1, j), end: j + 1, braced: true };
+    }
+    return null;
+  }
+  if (src[i] === "\\") {
+    const m = /^\\([A-Za-z]+|.)/.exec(src.slice(i));
+    return m ? { raw: m[0], end: i + m[0].length } : null;
+  }
+  const digits = /^-?[0-9]+/.exec(src.slice(i));
+  if (digits) return { raw: digits[0], end: i + digits[0].length };
+  const ch = src.codePointAt(i);
+  return ch === undefined ? null : { raw: cp(ch), end: i + cp(ch).length };
+}
+function script(set, text, mark) {
+  const chars = [...text];
+  if (chars.length && chars.every((c) => set[c])) return chars.map((c) => set[c]).join("");
+  // Unicode has no raised or lowered form for some characters: that part stays readable as LaTeX.
+  return `${mark}{${text}}`;
+}
+function simple(text) {
+  return [...text].length === 1 || /^[0-9]+$/.test(text) || /^[A-Za-z]$/.test(text);
+}
+// LaTeX source to Unicode text. Unknown commands stay as typed.
+function latexToText(src) {
   let out = "";
-  for (let i = 0; i < chars.length; i++) {
-    const set = RAISED.includes(chars[i]) ? RAISED : LOWERED.includes(chars[i]) ? LOWERED : null;
-    if (set) {
-      let run = "";
-      while (i < chars.length && set.includes(chars[i])) run += set.indexOf(chars[i++]);
-      i--;
-      out += `${set === RAISED ? "^" : "_"}{${run}}`;
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    if (c === "\\") {
+      const m = /^\\([A-Za-z]+|.)/.exec(src.slice(i));
+      if (!m) {
+        out += c;
+        i++;
+        continue;
+      }
+      const name = m[1];
+      let at = i + m[0].length;
+      const arg = () => {
+        const a = readArg(src, at);
+        if (a) at = a.end;
+        return a;
+      };
+      if (SILENT.has(name)) {
+        i = at;
+        continue;
+      }
+      if (name === "frac" || name === "dfrac" || name === "tfrac" || name === "binom") {
+        const a = arg();
+        const b = arg();
+        if (!a || !b) {
+          out += m[0];
+          i += m[0].length;
+          continue;
+        }
+        const top = latexToText(a.raw);
+        const bottom = latexToText(b.raw);
+        if (name === "binom") out += `C(${top}, ${bottom})`;
+        else if (VULGAR[`${top}/${bottom}`]) out += VULGAR[`${top}/${bottom}`];
+        else if ([...top].every((ch) => RAISED[ch]) && [...bottom].every((ch) => LOWERED[ch]) && [...top].length + [...bottom].length <= 5) {
+          out += [...top].map((ch) => RAISED[ch]).join("") + "⁄" + [...bottom].map((ch) => LOWERED[ch]).join("");
+        } else out += `${simple(top) ? top : `(${top})`}/${simple(bottom) ? bottom : `(${bottom})`}`;
+        i = at;
+        continue;
+      }
+      if (name === "sqrt") {
+        let index = "";
+        if (src[at] === "[") {
+          const close = src.indexOf("]", at);
+          if (close > at) {
+            index = latexToText(src.slice(at + 1, close));
+            at = close + 1;
+          }
+        }
+        const a = arg();
+        if (!a) {
+          out += m[0];
+          i += m[0].length;
+          continue;
+        }
+        const body = latexToText(a.raw);
+        const sign = !index ? "√" : ROOTS[index] ?? (([...index].every((ch) => RAISED[ch]) ? [...index].map((ch) => RAISED[ch]).join("") : `[${index}]`) + "√");
+        out += sign + (simple(body) ? body : `(${body})`);
+        i = at;
+        continue;
+      }
+      if (ALPHABETS[name] || PLAIN.has(name) || ACCENTS[name] !== undefined) {
+        const a = arg();
+        if (!a) {
+          out += m[0];
+          i += m[0].length;
+          continue;
+        }
+        const body = PLAIN.has(name) ? a.raw : latexToText(a.raw);
+        if (ALPHABETS[name]) out += [...body].map((ch) => inAlphabet(name, ch)).join("");
+        else if (PLAIN.has(name)) out += body;
+        else out += [...body].map((ch) => (/\s/.test(ch) ? ch : ch + cp(ACCENTS[name]))).join("");
+        i = at;
+        continue;
+      }
+      if (COMMANDS[name] !== undefined) out += COMMANDS[name];
+      else if (FUNCTIONS.includes(name)) out += name;
+      else out += m[0];
+      i += m[0].length;
       continue;
     }
-    const cmd = LATEX.get(chars[i]);
-    if (!cmd) out += chars[i];
-    else out += cmd + (/^\\[A-Za-z]+$/.test(cmd) && /[A-Za-z]/.test(chars[i + 1] ?? "") ? " " : "");
+    if ((c === "^" || c === "_") && i > 0) {
+      const a = readArg(src, i + 1);
+      // A script after a command (\int_0) or a lone character (x_1), or with braces; never inside a word such as head_ptr.
+      const lone = !/[A-Za-z]/.test(src[i - 2] ?? "") || /[^A-Za-z]/.test(src[i - 1]) || /\\[A-Za-z]+$/.test(src.slice(0, i));
+      if (a && (a.braced || src[i + 1] === "\\" || lone)) {
+        const body = latexToText(a.raw);
+        out += script(c === "^" ? RAISED : LOWERED, body, c);
+        i = a.end;
+        continue;
+      }
+    }
+    if (c === "{" || c === "}") {
+      const a = c === "{" ? readArg(src, i) : null;
+      if (a) {
+        out += latexToText(a.raw);
+        i = a.end;
+        continue;
+      }
+    }
+    const ascii = ASCII.find(([from]) => src.startsWith(from, i));
+    if (ascii) {
+      out += ascii[1];
+      i += ascii[0].length;
+      continue;
+    }
+    out += c;
+    i++;
   }
   return out;
 }
-// Typing shortcuts, as in a LaTeX editor: -> becomes → and \alpha becomes α once a space, a new line or punctuation follows.
-const SHORTCUTS = { "<=>": "⇔", "<->": "↔", "->": "→", "<-": "←", "=>": "⇒", "<=": "≤", ">=": "≥", "!=": "≠", "+-": "±", "~=": "≈", "^2": "²", "^3": "³" };
-const NAMES = new Map([...Object.entries(SYMBOLS).filter(([, ch]) => ch.trim()), ...SYMBOL_TABLE.filter(([, cmd]) => /^\\[A-Za-z]+$/.test(cmd)).map(([ch, cmd]) => [cmd.slice(1), ch])]);
-const SHORTCUT_AT_END = /(\\[A-Za-z]+|<=>|<->|->|<-|=>|<=|>=|!=|\+-|~=|\^2|\^3)$/;
+// Unicode text back to LaTeX: the inverse of the above, so copying gives what one would have typed.
+const TO_COMMAND = new Map();
+for (const [name, ch] of Object.entries(COMMANDS)) if (/^[A-Za-z]+$/.test(name) && ch.trim() && !/^[A-Za-z0-9%&#$_{}\\]$/.test(ch) && !TO_COMMAND.has(ch)) TO_COMMAND.set(ch, `\\${name}`);
+TO_COMMAND.set("ε", "\\varepsilon");
+TO_COMMAND.set("φ", "\\varphi");
+TO_COMMAND.set("⋅", "\\cdot");
+TO_COMMAND.set("•", "\\bullet");
+TO_COMMAND.set("∆", "\\Delta");
+TO_COMMAND.set("✗", "\\times");
+TO_COMMAND.set("°", "^{\\circ}");
+const FROM_RAISED = new Map(Object.entries(RAISED).filter(([k]) => k !== "−" && k !== "∘").map(([k, v]) => [v, k]));
+const FROM_LOWERED = new Map(Object.entries(LOWERED).filter(([k]) => k !== "−").map(([k, v]) => [v, k]));
+const FROM_VULGAR = new Map(Object.entries(VULGAR).map(([k, v]) => [v, k]));
+const FROM_ACCENT = new Map(Object.entries(ACCENTS).filter(([n]) => !n.startsWith("wide") && n !== "overline").map(([n, code]) => [cp(code), n]));
+FROM_ACCENT.set(cp(0x305), "overline");
+const FROM_ALPHABET = new Map();
+for (const name of Object.keys(ALPHABETS)) {
+  for (const ch of "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789") {
+    const styled = inAlphabet(name, ch);
+    if (styled !== ch && !FROM_ALPHABET.has(styled)) FROM_ALPHABET.set(styled, [name, ch]);
+  }
+}
+function toLatex(text) {
+  const chars = [...String(text)];
+  let out = "";
+  const word = (cmd, next) => cmd + (/^\\[A-Za-z]+$/.test(cmd) && /[A-Za-z]/.test(next ?? "") ? " " : "");
+  const innerLatex = (s) => [...s].map((ch, k, all) => word(TO_COMMAND.get(ch) ?? ch, all[k + 1])).join("");
+  let i = 0;
+  const take = (set) => {
+    let run = "";
+    while (i < chars.length && set.has(chars[i])) run += set.get(chars[i++]);
+    return run;
+  };
+  for (; i < chars.length; i++) {
+    const c = chars[i];
+    if (FROM_RAISED.has(c)) {
+      const up = take(FROM_RAISED);
+      if (chars[i] === "⁄" && FROM_LOWERED.has(chars[i + 1] ?? "")) {
+        i++;
+        out += `\\frac{${up}}{${take(FROM_LOWERED)}}`;
+      } else out += `^{${innerLatex(up)}}`;
+      i--;
+      continue;
+    }
+    if (FROM_LOWERED.has(c)) {
+      out += `_{${innerLatex(take(FROM_LOWERED))}}`;
+      i--;
+      continue;
+    }
+    if (FROM_VULGAR.has(c)) {
+      const [a, b] = FROM_VULGAR.get(c).split("/");
+      out += `\\frac{${a}}{${b}}`;
+      continue;
+    }
+    if (FROM_ALPHABET.has(c)) {
+      const [name] = FROM_ALPHABET.get(c);
+      let run = "";
+      while (i < chars.length && FROM_ALPHABET.get(chars[i])?.[0] === name) run += FROM_ALPHABET.get(chars[i++])[1];
+      i--;
+      out += `\\${name}{${run}}`;
+      continue;
+    }
+    if (FROM_ACCENT.has(chars[i + 1] ?? "")) {
+      out += `\\${FROM_ACCENT.get(chars[i + 1])}{${innerLatex(c)}}`;
+      i++;
+      continue;
+    }
+    if (c === "√" || c === "∛" || c === "∜") {
+      const head = c === "√" ? "\\sqrt" : `\\sqrt[${c === "∛" ? 3 : 4}]`;
+      if (chars[i + 1] === "(") {
+        let depth = 0;
+        let j = i + 1;
+        for (; j < chars.length; j++) {
+          if (chars[j] === "(") depth++;
+          else if (chars[j] === ")" && --depth === 0) break;
+        }
+        if (j < chars.length) {
+          out += `${head}{${toLatex(chars.slice(i + 2, j).join(""))}}`;
+          i = j;
+          continue;
+        }
+      }
+      if (chars[i + 1] && !/\s/.test(chars[i + 1])) {
+        out += `${head}{${toLatex(chars[i + 1])}}`;
+        i++;
+        continue;
+      }
+    }
+    const cmd = TO_COMMAND.get(c);
+    out += cmd ? word(cmd, chars[i + 1]) : c;
+  }
+  return out;
+}
+// Typing: once a space, a new line or punctuation follows, the LaTeX just typed (\sum_{i=1}^{n}, \alpha, x^2, ->)
+// becomes its characters. The run is the text back to the last space outside braces; inside open braces nothing
+// changes yet. One Ctrl+Z puts the LaTeX back.
 function expandShortcut(ta, e) {
   const typed = e.inputType === "insertLineBreak" ? "\n" : e.inputType === "insertText" ? e.data ?? "" : "";
-  if (!/^[\s.,;:!?)\]}]$/.test(typed) || ta.selectionStart !== ta.selectionEnd) return;
+  if (!/^[\s.,;:!?)\]]$/.test(typed) || ta.selectionStart !== ta.selectionEnd) return;
   const end = ta.selectionStart - typed.length;
-  const m = SHORTCUT_AT_END.exec(ta.value.slice(0, end));
-  if (!m) return;
-  const token = m[1];
-  const symbol = token[0] === "\\" ? NAMES.get(token.slice(1)) : SHORTCUTS[token];
-  if (!symbol) return;
-  const caret = ta.selectionStart;
-  ta.setRangeText(symbol, end - token.length, end, "preserve");
-  const at = caret - token.length + symbol.length;
-  ta.setSelectionRange(at, at);
+  const before = ta.value.slice(0, end);
+  let depth = 0;
+  let start = end;
+  for (let i = end - 1; i >= 0; i--) {
+    const ch = before[i];
+    if (ch === "}") depth++;
+    else if (ch === "{" && depth-- === 0) return;
+    else if (/\s/.test(ch) && depth === 0) break;
+    start = i;
+  }
+  if (depth !== 0 || start === end) return;
+  const run = before.slice(start, end);
+  const text = latexToText(run);
+  if (text === run) return;
+  ta.setSelectionRange(start, end);
+  if (!document.execCommand?.("insertText", false, text)) ta.setRangeText(text, start, end, "end");
+  const caret = start + text.length + typed.length;
+  ta.setSelectionRange(caret, caret);
 }
-return { SYMBOL_TABLE, recognizeSymbol, learnSymbol, warmSymbols, toLatex, expandShortcut };
+// What the doodle recognizer offers: every symbol above that is a single character, plus doodles for notes.
+const DOODLES = "✓✗★☆♥♡☺☹⚡☀☁☂❄♪♫☎✉⌛⚠✿⚑☐☑☒●○■□▲△▼▽◆◇♠♣♦♀♂☉☽⚓✂✎☯☮♻⌘§¶%‰№ℕℤℚℝℂℙ∆∊∓≅⊄⊅⇌⇄↕⟂⊻⊼⊽⇸⇏⇎⊲⊳⋉⋊∣∤∥∦≺≻⋘⋙≲≳≺⊏⊐⌐∡∢⟦⟧⟨⟩";
+const RECOGNIZED = [
+  ...new Set(
+    [...Object.values(COMMANDS), ...DOODLES]
+      .flatMap((s) => [...s])
+      // Letter variants no one doodles differently (ϵ ϑ ϖ ϱ ς ο) would only crowd the choices.
+      .filter((ch) => ch.trim() && !/[A-Za-z0-9%&#$_{}\\|]/.test(ch) && !"ϵϑϖϱςο∙≀∣⨿".includes(ch)),
+  ),
+];
+const SYMBOL_TABLE = RECOGNIZED.map((ch) => [ch, TO_COMMAND.get(ch) ?? ""]);
+// Everyday symbols of maths, logic and note-taking; the rest must match a little more clearly to be offered first.
+const COMMON = new Set([..."αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΠΣΦΨΩ∑∏∫∮∂∇√∛∞≈≠≤≥≡≅∼∝±×÷·°∠⊥∥∴∵∈∉∋⊂⊆⊃⊇∪∩∖∅∀∃∄¬∧∨⊕⊗∘→←↑↓↔⇒⇐⇔↦✓✗★♥☺⚡☀♪△□○◇ℕℤℚℝℂℓℏ′…⟨⟩⌈⌉⌊⌋‖"]);
+const RARE_COST = 1.08;
+// Symbols drawn the same way, the usual one first.
+const FAMILIES = ["∩⋂", "∪⋃", "∨⋁", "∧⋀", "∑Σ", "∏Π", "○◯●⊙", "□■∎☐", "Δ△▲∆", "∇▽▼", "★⋆☆", "♥♡", "◇◆♢⋄◊", "→⟶", "←⟵", "↔⟷", "⇒⟹", "⇐⟸", "⇔⟺", "↦⟼", "×✗", "·∙", "⊕⨁", "⊗⨂"];
+const FAMILY_OF = new Map(FAMILIES.flatMap((f) => [...f].map((ch) => [ch, [...f]])));
+
+return { SYMBOL_TABLE, recognizeSymbol, learnSymbol, warmSymbols, toLatex, latexToText, expandShortcut };
 })();
 const __mod_guidance = (() => {
 const FIGURE_OMITTED = "Background figure missing from this handwriting image. Read it with the original figure; ask for a new copy if its meaning is unclear. Do not count the missing background as a student error.";
@@ -4313,8 +4647,8 @@ s.append(p);
 return s;
 }
 const WORDS = {
-typeTool: "Type (keyboard)",
-symbolTool: "Draw symbols",
+typeTool: "Type with the keyboard",
+symbolTool: "Draw symbols: a doodle becomes text (while typing, draw one to insert it)",
 exportFailed: "Your handwriting could not be prepared for hand-in. Your work is still here: keep writing or try handing in again.",
 correct: "✓ Correct",
 partial: "◐ Partly right",
@@ -4795,18 +5129,7 @@ document.body.append(el);
 pad.holdEditor(true);
 symbolPalette = { el, pad };
 }
-const symbolButtons = new WeakMap();
-typing.opened = (pad, ta) => {
-const btn = h("button", { type: "button", class: "pen-type-sym", title: "Draw a symbol to type it", "aria-label": "Draw a symbol to type it" }, "∑");
-btn.addEventListener("pointerdown", (e) => e.preventDefault());
-btn.addEventListener("mousedown", (e) => e.preventDefault());
-btn.addEventListener("click", () => openSymbolPalette(pad, ta, btn));
-btn.style.top = ta.style.top;
-pad.el.append(btn);
-symbolButtons.set(ta, btn);
-};
-typing.closed = (pad, ta) => {
-symbolButtons.get(ta)?.remove();
+typing.closed = (pad) => {
 if (symbolPalette?.pad === pad) closeSymbolPalette();
 };
 async function copyPadText(input) {
@@ -7494,8 +7817,6 @@ h("span", { class: "pen-ink-dot", "aria-hidden": "true" }),
 h("span", { class: "pen-sr" }, word("pen")),
 ),
 iconBtn("pen-eraser", svgIcon("eraser", 17), word("eraser"), pick("eraser")),
-iconBtn("pen-type-btn", "Aa", word("typeTool"), pick("type")),
-iconBtn("pen-symbol-btn", "∑", word("symbolTool"), pick("symbol")),
 h("span", { class: "pen-bar-sep", "aria-hidden": "true" }),
 iconBtn("pen-undo", svgIcon("undo", 16), word("undo"), () => (currentPad()?.undo(), refreshTools())),
 iconBtn("pen-redo", svgIcon("redo", 16), word("redo"), () => (currentPad()?.redo(), refreshTools())),
@@ -7845,7 +8166,45 @@ copyPadText(this);
 },
 "⧉ Copy",
 );
-cornerTop.append(this.copyBtn, this.expandBtn);
+this.typeBtn = h(
+"button",
+{
+type: "button",
+class: "pen-pad-btn pen-type-btn",
+title: word("typeTool"),
+"aria-label": word("typeTool"),
+"aria-pressed": String(tools.tool === "type"),
+onclick: (e) => {
+e.stopPropagation();
+activePad = this.pad;
+tools.tool = tools.tool === "type" ? "pen" : "type";
+refreshTools();
+},
+},
+"Aa",
+);
+this.symbolBtn = h(
+"button",
+{
+type: "button",
+class: "pen-pad-btn pen-symbol-btn",
+title: word("symbolTool"),
+"aria-label": word("symbolTool"),
+"aria-pressed": String(tools.tool === "symbol"),
+onclick: (e) => {
+e.stopPropagation();
+activePad = this.pad;
+const box = this.pad.typingBox;
+if (box) return openSymbolPalette(this.pad, box, this.symbolBtn);
+tools.tool = tools.tool === "symbol" ? "pen" : "symbol";
+refreshTools();
+},
+},
+"∑",
+);
+// Pressing ∑ while typing must not take focus from the typing box: the symbol goes where the caret is.
+for (const type of ["pointerdown", "mousedown"]) this.symbolBtn.addEventListener(type, (e) => this.pad.typingBox && e.preventDefault());
+cornerTop.append(this.typeBtn, this.symbolBtn, this.copyBtn, this.expandBtn);
 if (cornerTop.childElementCount) this.pad.el.append(cornerTop);
 if (!figure) {
 this.pad.el.append(
@@ -8063,8 +8422,6 @@ h(
 { class: "pen-tools" },
 button("pen-pen", word("pen"), pick("pen")),
 button("pen-eraser", word("eraser"), pick("eraser")),
-button("pen-type-btn", word("typeTool"), pick("type")),
-button("pen-symbol-btn", word("symbolTool"), pick("symbol")),
 this.undoBtn,
 this.redoBtn,
 ),
@@ -8353,7 +8710,7 @@ window.PenSheet = PenSheet;
 }
 async function start() {
 const style = document.createElement("style");
-style.textContent = STYLES + ".inkpad textarea.pen-type {\nposition: absolute;\nz-index: 4;\nbox-sizing: content-box;\nmargin: 0;\npadding: 0;\nborder: 0;\nborder-radius: 0;\nbackground: transparent;\noutline: 1.5px dashed rgba(4, 120, 87, 0.55);\noutline-offset: 4px;\nresize: none;\noverflow: hidden;\nwhite-space: pre-wrap;\noverflow-wrap: break-word;\ncaret-color: currentColor;\n}\nhtml[data-pen-tool=\"type\"] .inkpad:not(.readonly) canvas {\ncursor: text;\ntouch-action: pan-y;\n}\n.pen-type-sym {\nposition: absolute;\nright: 6px;\nz-index: 5;\nwidth: 34px;\nheight: 34px;\nborder: 1px solid #cbd5e1;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 18px/1 \"Cambria Math\", \"Segoe UI Symbol\", serif;\ncursor: pointer;\n}\n.pen-symbol-bar {\nposition: absolute;\nz-index: 5;\ndisplay: flex;\nflex-wrap: wrap;\ngap: 4px;\nmax-width: 260px;\npadding: 4px;\nbackground: #ffffff;\nborder: 1px solid #cbd5e1;\nborder-radius: 10px;\nbox-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);\n}\n.pen-symbol-bar button,\n.pen-sym-picks button {\nmin-width: 38px;\nheight: 38px;\npadding: 0 8px;\nborder: 1px solid #e2e8f0;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 21px/1 \"Cambria Math\", \"Segoe UI Symbol\", \"Apple Symbols\", serif;\ncursor: pointer;\n}\n.pen-symbol-bar button[aria-pressed=\"true\"] {\nborder-color: #047857;\nbackground: #ecfdf5;\n}\n.pen-symbol-bar .pen-symbol-ink,\n.pen-symbol-bar .pen-symbol-ai {\nfont: 14px/1 system-ui, sans-serif;\n}\n.pen-symbol-wait {\npadding: 8px;\ncolor: #334155;\nfont: 14px/1.3 system-ui, sans-serif;\n}\n.pen-sym-palette {\nposition: fixed;\nz-index: 2147483000;\ndisplay: grid;\ngap: 8px;\nwidth: 224px;\npadding: 8px;\nbackground: #ffffff;\nborder: 1px solid #cbd5e1;\nborder-radius: 12px;\nbox-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);\n}\n.pen-sym-canvas {\nwidth: 206px;\nheight: 206px;\nbackground: #ffffff;\nborder: 1px dashed #94a3b8;\nborder-radius: 8px;\ntouch-action: none;\ncursor: crosshair;\n}\n.pen-sym-picks {\ndisplay: flex;\nflex-wrap: wrap;\ngap: 4px;\nmin-height: 38px;\nalign-items: center;\n}\n.pen-sym-hint {\ncolor: #64748b;\nfont: 13px/1.3 system-ui, sans-serif;\n}\n.pen-sym-actions {\ndisplay: flex;\njustify-content: space-between;\n}\n.pen-sym-actions button {\npadding: 6px 12px;\nborder: 1px solid #cbd5e1;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 14px/1 system-ui, sans-serif;\ncursor: pointer;\n}\n.pen-copy-toast {\nposition: absolute;\ntop: 46px;\nright: 8px;\nz-index: 6;\ndisplay: flex;\ngap: 8px;\nalign-items: center;\npadding: 6px 10px;\nbackground: #0f172a;\ncolor: #ffffff;\nborder-radius: 8px;\nfont: 13px/1.3 system-ui, sans-serif;\n}\n.pen-copy-toast button {\npadding: 2px 8px;\nborder: 1px solid #a7f3d0;\nborder-radius: 6px;\nbackground: transparent;\ncolor: #a7f3d0;\nfont: inherit;\ncursor: pointer;\n}\nhtml.hwq-eink .pen-symbol-bar,\nhtml.hwq-eink .pen-sym-palette {\nbox-shadow: none;\nborder-color: #000000;\n}";
+style.textContent = STYLES + ".pen-pad-btn[hidden] {\ndisplay: none !important;\n}\n.inkpad textarea.pen-type {\nposition: absolute;\nz-index: 4;\nbox-sizing: content-box;\nmargin: 0;\npadding: 0;\nborder: 0;\nborder-radius: 0;\nbackground: transparent;\noutline: 1.5px dashed rgba(4, 120, 87, 0.55);\noutline-offset: 4px;\nresize: none;\noverflow: hidden;\nwhite-space: pre-wrap;\noverflow-wrap: break-word;\ncaret-color: currentColor;\n}\nhtml[data-pen-tool=\"type\"] .inkpad:not(.readonly) canvas {\ncursor: text;\ntouch-action: pan-y;\n}\n.pen-pad-btn.pen-type-btn,\n.pen-pad-btn.pen-symbol-btn {\nmin-width: 30px;\nfont-weight: 600;\n}\n.pen-pad-btn.pen-symbol-btn {\nfont-family: \"Cambria Math\", \"Segoe UI Symbol\", serif;\nfont-size: 16px;\n}\n.pen-pad-btn.pen-type-btn[aria-pressed=\"true\"],\n.pen-pad-btn.pen-symbol-btn[aria-pressed=\"true\"] {\nbackground: #ecfdf5;\nborder-color: #047857;\ncolor: #047857;\n}\n.pen-symbol-bar {\nposition: absolute;\nz-index: 5;\ndisplay: flex;\nflex-wrap: wrap;\ngap: 4px;\nmax-width: 260px;\npadding: 4px;\nbackground: #ffffff;\nborder: 1px solid #cbd5e1;\nborder-radius: 10px;\nbox-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);\n}\n.pen-symbol-bar button,\n.pen-sym-picks button {\nmin-width: 38px;\nheight: 38px;\npadding: 0 8px;\nborder: 1px solid #e2e8f0;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 21px/1 \"Cambria Math\", \"Segoe UI Symbol\", \"Apple Symbols\", serif;\ncursor: pointer;\n}\n.pen-symbol-bar button[aria-pressed=\"true\"] {\nborder-color: #047857;\nbackground: #ecfdf5;\n}\n.pen-symbol-bar .pen-symbol-ink,\n.pen-symbol-bar .pen-symbol-ai {\nfont: 14px/1 system-ui, sans-serif;\n}\n.pen-symbol-wait {\npadding: 8px;\ncolor: #334155;\nfont: 14px/1.3 system-ui, sans-serif;\n}\n.pen-sym-palette {\nposition: fixed;\nz-index: 2147483000;\ndisplay: grid;\ngap: 8px;\nwidth: 224px;\npadding: 8px;\nbackground: #ffffff;\nborder: 1px solid #cbd5e1;\nborder-radius: 12px;\nbox-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);\n}\n.pen-sym-canvas {\nwidth: 206px;\nheight: 206px;\nbackground: #ffffff;\nborder: 1px dashed #94a3b8;\nborder-radius: 8px;\ntouch-action: none;\ncursor: crosshair;\n}\n.pen-sym-picks {\ndisplay: flex;\nflex-wrap: wrap;\ngap: 4px;\nmin-height: 38px;\nalign-items: center;\n}\n.pen-sym-hint {\ncolor: #64748b;\nfont: 13px/1.3 system-ui, sans-serif;\n}\n.pen-sym-actions {\ndisplay: flex;\njustify-content: space-between;\n}\n.pen-sym-actions button {\npadding: 6px 12px;\nborder: 1px solid #cbd5e1;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 14px/1 system-ui, sans-serif;\ncursor: pointer;\n}\n.pen-copy-toast {\nposition: absolute;\ntop: 46px;\nright: 8px;\nz-index: 6;\ndisplay: flex;\ngap: 8px;\nalign-items: center;\npadding: 6px 10px;\nbackground: #0f172a;\ncolor: #ffffff;\nborder-radius: 8px;\nfont: 13px/1.3 system-ui, sans-serif;\n}\n.pen-copy-toast button {\npadding: 2px 8px;\nborder: 1px solid #a7f3d0;\nborder-radius: 6px;\nbackground: transparent;\ncolor: #a7f3d0;\nfont: inherit;\ncursor: pointer;\n}\nhtml.hwq-eink .pen-symbol-bar,\nhtml.hwq-eink .pen-sym-palette {\nbox-shadow: none;\nborder-color: #000000;\n}";
 document.head.append(style);
 try {
 const savedEink = localStorage.getItem("pen:eink");
