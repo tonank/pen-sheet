@@ -150,6 +150,7 @@ window.addEventListener("scroll", bumpRectEpoch, { passive: true, capture: true 
 window.addEventListener("resize", bumpRectEpoch, { passive: true });
 window.visualViewport?.addEventListener("resize", bumpRectEpoch, { passive: true });
 window.visualViewport?.addEventListener("scroll", bumpRectEpoch, { passive: true });
+document.addEventListener("fullscreenchange", bumpRectEpoch, { passive: true });
 const isEmbeddedFrame = () => {
 try {
 return typeof window !== "undefined" && window.top !== undefined && window.self !== window.top;
@@ -7034,6 +7035,26 @@ if (next && next.matches?.(".pen-feedback, .pen-prev-feedback")) nodes.push(next
 return { el: p, nodes };
 });
 }
+let paneEnteredBrowserFs = false;
+function tryEnterBrowserFullscreen() {
+try {
+if (!document.fullscreenEnabled || document.fullscreenElement) return;
+if (navigator.userActivation && !navigator.userActivation.isActive) return;
+const p = document.documentElement.requestFullscreen?.({ navigationUI: "hide" });
+if (p && typeof p.then === "function") {
+p.then(() => { paneEnteredBrowserFs = true; }, () => {});
+}
+} catch {}
+}
+function tryExitBrowserFullscreen() {
+try {
+if (!paneEnteredBrowserFs) return;
+paneEnteredBrowserFs = false;
+if (document.fullscreenElement) {
+document.exitFullscreen?.().catch?.(() => {});
+}
+} catch {}
+}
 function enterTaskPane(targetOrIndex) {
 const groups = focusGroups();
 if (!groups.length) return false;
@@ -7047,6 +7068,7 @@ focusMode = true;
 taskPromptHidden = false;
 document.documentElement.classList.add("pen-focus", "pen-task-pane");
 if (!wasOpen) {
+tryEnterBrowserFullscreen();
 try {
 const state = history.state && typeof history.state === "object" ? history.state : {};
 if (!state.penTaskPane) history.pushState({ ...state, penTaskPane: true }, ""); // after a reload, the pane's entry is already the current one
@@ -7082,6 +7104,7 @@ const currentEl = focusGroups()[focusIndex]?.el ?? null;
 focusMode = false;
 taskPromptHidden = false;
 document.documentElement.classList.remove("pen-focus", "pen-task-pane", "pen-task-prompt-hidden");
+tryExitBrowserFullscreen();
 if (pushedTaskHistory && !fromPopState) {
 pushedTaskHistory = false;
 try { if (history.state?.penTaskPane) history.back(); } catch {}
@@ -8980,6 +9003,16 @@ goToTask(focusIndex + (e.detail?.forward ? 1 : -1));
 });
 window.addEventListener("popstate", () => {
 if (focusMode) exitTaskPane({ fromPopState: true });
+});
+document.addEventListener("fullscreenchange", () => {
+if (!document.fullscreenElement) paneEnteredBrowserFs = false;
+if (!focusMode) return;
+const group = focusGroups()[focusIndex];
+if (group && !group.el.pad.active) {
+const topbar = document.getElementById("pen-task-topbar");
+if (topbar) document.documentElement.style.setProperty("--pen-task-top", `${topbar.offsetHeight}px`);
+fitTaskPad(group.el);
+}
 });
 document.addEventListener("dblclick", (e) => {
 const hEl = e.target?.closest?.("section > h2, section > h3, article > h2, article > h3");
