@@ -1713,6 +1713,9 @@ const { SYMBOLS } = __mod_tex;
 // (plus a few drawn shapes people doodle differently from the glyph, like a pentagram star), matched with $P
 // (Vatavu, Anthony & Wobbrock 2012), which ignores stroke order and direction.
 const CLOUD_N = 32;
+// How far a drawing's proportions are evened out before matching: 0 keeps them, 1 fills a square. Hands squash
+// and stretch symbols a lot, so mostly; the aspect still counts in the score.
+const EVEN_OUT = 0.85;
 // Two type styles per symbol: a math face and a plain sans, since hands draw somewhere between them.
 const GLYPH_FONTS = ['"Cambria Math", "STIX Two Math", "Noto Sans Math", "Apple Symbols", serif', '"Segoe UI Symbol", "Segoe UI", "Helvetica Neue", Roboto, "DejaVu Sans", sans-serif'];
 // [character, LaTeX command]; an empty command keeps the character itself in LaTeX.
@@ -1754,6 +1757,10 @@ const DRAWN = {
   "←": [[[10, 5], [0, 5]], [[3, 2], [0, 5], [3, 8]]],
   "⇒": [[[0, 3.5], [8, 3.5]], [[0, 6.5], [8, 6.5]], [[6.5, 1], [10, 5], [6.5, 9]]],
 };
+// Other common ways of drawing a symbol.
+const DRAWN_MORE = {
+  "∑": [[[[9, 0], [0, 0.6], [7.5, 5.5], [2.5, 10], [10, 9.8]]]],
+};
 let symbolTemplates = null;
 function resample(strokes, n) {
   const pts = strokes.flatMap((s, id) => s.map(([x, y]) => [x, y, id]));
@@ -1784,7 +1791,9 @@ function normalizeCloud(points) {
     x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
   }
   const size = Math.max(x1 - x0, y1 - y0) || 1;
-  const scaled = points.map(([x, y]) => [(x - x0) / size, (y - y0) / size]);
+  const sx = Math.pow(Math.max(x1 - x0, size / 50), EVEN_OUT) * Math.pow(size, 1 - EVEN_OUT);
+  const sy = Math.pow(Math.max(y1 - y0, size / 50), EVEN_OUT) * Math.pow(size, 1 - EVEN_OUT);
+  const scaled = points.map(([x, y]) => [(x - x0) / sx, (y - y0) / sy]);
   const cx = scaled.reduce((a, p) => a + p[0], 0) / scaled.length;
   const cy = scaled.reduce((a, p) => a + p[1], 0) / scaled.length;
   return { cloud: scaled.map(([x, y]) => [x - cx, y - cy]), aspect: (x1 - x0) / ((y1 - y0) || 1e-6) };
@@ -1824,6 +1833,7 @@ function buildTemplates() {
       if (g) out.push({ ch, ...g });
     }
     if (DRAWN[ch]) out.push({ ch, ...normalizeCloud(resample(DRAWN[ch], CLOUD_N)) });
+    for (const strokes of DRAWN_MORE[ch] ?? []) out.push({ ch, ...normalizeCloud(resample(strokes, CLOUD_N)) });
   }
   return out;
 }
