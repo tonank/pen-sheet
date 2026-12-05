@@ -7680,6 +7680,26 @@ updatePinnedBar();
 }
 const isDark = () => document.documentElement.classList.contains("pen-dark");
 const isEasyReading = () => document.documentElement.classList.contains("pen-easy-reading");
+const TEXT_SCALES = [0.85, 1, 1.15, 1.3, 1.45, 1.6];
+let textScale = 1;
+function applyTextScale(next, persist = true) {
+const clamped = Math.max(TEXT_SCALES[0], Math.min(TEXT_SCALES[TEXT_SCALES.length - 1], Math.round(Number(next) * 100) / 100 || 1));
+textScale = clamped;
+document.documentElement.style.setProperty("--pen-text-scale", String(clamped));
+if (persist) {
+try { localStorage.setItem("pen:text-scale", String(clamped)); } catch {}
+}
+refreshTools();
+if (focusMode) requestAnimationFrame(() => applyFocusMode());
+}
+function stepTextScale(dir) {
+let idx = TEXT_SCALES.findIndex((s) => Math.abs(s - textScale) < 0.01);
+if (idx < 0) {
+idx = TEXT_SCALES.findIndex((s) => s >= textScale);
+if (idx < 0) idx = TEXT_SCALES.length - 1;
+}
+applyTextScale(TEXT_SCALES[Math.max(0, Math.min(TEXT_SCALES.length - 1, idx + dir))]);
+}
 const isWide = () => document.documentElement.classList.contains("pen-wide");
 const isExamMode = () => Boolean(document.querySelector("pen-submit[exam], pen-toolbar[exam]"));
 function toggleWide() {
@@ -7715,6 +7735,13 @@ if (tools.tool === "symbol") warmSymbols();
 document.querySelectorAll("pen-toolbar .pen-eink").forEach((b) => b.setAttribute("aria-pressed", String(calm())));
 document.querySelectorAll("pen-toolbar .pen-dark-btn").forEach((b) => b.setAttribute("aria-pressed", String(isDark())));
 document.querySelectorAll("pen-toolbar .pen-easy-btn").forEach((b) => b.setAttribute("aria-pressed", String(isEasyReading())));
+const pctText = `${Math.round(textScale * 100)}%`;
+document.querySelectorAll("pen-toolbar .pen-text-val").forEach((b) => {
+setText(b, pctText);
+b.disabled = Math.abs(textScale - 1) < 0.01;
+});
+document.querySelectorAll("pen-toolbar .pen-text-dec").forEach((b) => (b.disabled = textScale <= TEXT_SCALES[0] + 0.005));
+document.querySelectorAll("pen-toolbar .pen-text-inc").forEach((b) => (b.disabled = textScale >= TEXT_SCALES[TEXT_SCALES.length - 1] - 0.005));
 document.querySelectorAll(".pen-wide-btn").forEach((b) => {
 const on = isWide();
 setAttr(b, "aria-pressed", on);
@@ -7951,6 +7978,7 @@ const next = !isEasyReading();
 document.documentElement.classList.toggle("pen-easy-reading", next);
 try { localStorage.setItem("pen:easy", next ? "1" : "0"); } catch {}
 refreshTools();
+if (focusMode) requestAnimationFrame(() => applyFocusMode());
 };
 const setPaper = (paper) => () => {
 const pad = currentPad();
@@ -8096,6 +8124,13 @@ h(
 { class: "pen-menu-grid" },
 menuBtn("pen-wide-btn", isWide() ? "⇥ Compact width" : "↔ Full width", toggleWide),
 menuBtn("pen-fingers", word(fingersDraw() ? "fingerDraws" : "fingerScrolls"), toggleFingers),
+),
+h(
+"div",
+{ class: "pen-text-row", role: "group", "aria-label": "Text size" },
+h("button", { type: "button", class: "pen-text-dec", title: "Smaller text", "aria-label": "Smaller text", onclick: () => stepTextScale(-1) }, "A−"),
+h("button", { type: "button", class: "pen-text-val", title: "Reset text size to default", onclick: () => applyTextScale(1) }, `${Math.round(textScale * 100)}%`),
+h("button", { type: "button", class: "pen-text-inc", title: "Larger text", "aria-label": "Larger text", onclick: () => stepTextScale(1) }, "A+"),
 ),
 h("div", { class: "pen-menu-sec" }, "Exam & Share"),
 h(
@@ -8903,7 +8938,7 @@ window.PenSheet = PenSheet;
 }
 async function start() {
 const style = document.createElement("style");
-style.textContent = STYLES + "html, body {\noverscroll-behavior-y: contain;\n}\n.inkpad {\nuser-select: none;\n-webkit-user-select: none;\n}\n.pen-bar, .pen-task-topbar {\ntouch-action: manipulation;\n}\n.pen-pad-btn[hidden] {\ndisplay: none !important;\n}\n.inkpad textarea.pen-type {\nposition: absolute;\nz-index: 4;\nbox-sizing: content-box;\nmargin: 0;\npadding: 0;\nborder: 0;\nborder-radius: 0;\nbackground: transparent;\noutline: 1.5px dashed rgba(4, 120, 87, 0.55);\noutline-offset: 4px;\nresize: none;\noverflow: hidden;\nwhite-space: pre-wrap;\noverflow-wrap: break-word;\ncaret-color: currentColor;\nuser-select: text;\n-webkit-user-select: text;\n}\nhtml[data-pen-tool=\"type\"] .inkpad:not(.readonly) canvas {\ncursor: text;\ntouch-action: pan-y;\n}\n.pen-pad-btn.pen-type-btn,\n.pen-pad-btn.pen-symbol-btn {\nmin-width: 30px;\nfont-weight: 600;\n}\n.pen-pad-btn.pen-symbol-btn {\nfont-family: \"Cambria Math\", \"Segoe UI Symbol\", serif;\nfont-size: 16px;\n}\n.pen-pad-btn.pen-type-btn[aria-pressed=\"true\"],\n.pen-pad-btn.pen-symbol-btn[aria-pressed=\"true\"] {\nbackground: #ecfdf5;\nborder-color: #047857;\ncolor: #047857;\n}\n.pen-symbol-bar {\nposition: absolute;\nz-index: 5;\ndisplay: flex;\nflex-wrap: wrap;\ngap: 4px;\nmax-width: 260px;\npadding: 4px;\nbackground: #ffffff;\nborder: 1px solid #cbd5e1;\nborder-radius: 10px;\nbox-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);\n}\n.pen-symbol-bar button,\n.pen-sym-picks button {\nmin-width: 38px;\nheight: 38px;\npadding: 0 8px;\nborder: 1px solid #e2e8f0;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 21px/1 \"Cambria Math\", \"Segoe UI Symbol\", \"Apple Symbols\", serif;\ncursor: pointer;\n}\n.pen-symbol-bar button[aria-pressed=\"true\"] {\nborder-color: #047857;\nbackground: #ecfdf5;\n}\n.pen-symbol-bar .pen-symbol-ink,\n.pen-symbol-bar .pen-symbol-ai {\nfont: 14px/1 system-ui, sans-serif;\n}\n.pen-symbol-wait {\npadding: 8px;\ncolor: #334155;\nfont: 14px/1.3 system-ui, sans-serif;\n}\n.pen-sym-palette {\nposition: fixed;\nz-index: 2147483000;\ndisplay: grid;\ngap: 8px;\nwidth: 224px;\npadding: 8px;\nbackground: #ffffff;\nborder: 1px solid #cbd5e1;\nborder-radius: 12px;\nbox-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);\n}\n.pen-sym-canvas {\nwidth: 206px;\nheight: 206px;\nbackground: #ffffff;\nborder: 1px dashed #94a3b8;\nborder-radius: 8px;\ntouch-action: none;\ncursor: crosshair;\n}\n.pen-sym-picks {\ndisplay: flex;\nflex-wrap: wrap;\ngap: 4px;\nmin-height: 38px;\nalign-items: center;\n}\n.pen-sym-hint {\ncolor: #64748b;\nfont: 13px/1.3 system-ui, sans-serif;\n}\n.pen-sym-actions {\ndisplay: flex;\njustify-content: space-between;\n}\n.pen-sym-actions button {\npadding: 6px 12px;\nborder: 1px solid #cbd5e1;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 14px/1 system-ui, sans-serif;\ncursor: pointer;\n}\n.pen-copy-toast {\nposition: absolute;\ntop: 46px;\nright: 8px;\nz-index: 6;\ndisplay: flex;\ngap: 8px;\nalign-items: center;\npadding: 6px 10px;\nbackground: #0f172a;\ncolor: #ffffff;\nborder-radius: 8px;\nfont: 13px/1.3 system-ui, sans-serif;\n}\n.pen-copy-toast button {\npadding: 2px 8px;\nborder: 1px solid #a7f3d0;\nborder-radius: 6px;\nbackground: transparent;\ncolor: #a7f3d0;\nfont: inherit;\ncursor: pointer;\n}\nhtml.hwq-eink .pen-symbol-bar,\nhtml.hwq-eink .pen-sym-palette {\nbox-shadow: none;\nborder-color: #000000;\n}";
+style.textContent = STYLES + ":root {\n--pen-base-fs: 16px;\n--pen-text-scale: 1;\n--pen-easy-mult: 1;\n}\nhtml {\nfont-size: calc(var(--pen-base-fs) * var(--pen-text-scale) * var(--pen-easy-mult));\n-webkit-text-size-adjust: 100%;\ntext-size-adjust: 100%;\n}\n@media (pointer: coarse) and (min-width: 600px) {\n:root {\n--pen-base-fs: clamp(19px, 2.25vw, 22px);\n}\n}\n@media (pointer: coarse) and (max-width: 599px) {\n:root {\n--pen-base-fs: 17px;\n}\n}\nhtml.pen-easy-reading {\n--pen-easy-mult: 1.1;\n}\n:where(body:has(pen-header) h2) {\nfont-size: 1.22rem;\n}\n:where(body:has(pen-header) section > p) {\nfont-size: 1.04rem;\n}\n.pen-text-row {\ndisplay: grid;\ngrid-template-columns: 1fr 1fr 1fr;\ngap: 4px;\nmargin-top: 2px;\n}\n.pen-text-row button {\nmin-height: 32px;\npadding: 0 6px;\nborder: 1px solid var(--pen-border);\nborder-radius: 7px;\nbackground: var(--pen-surface-subtle);\ncolor: var(--pen-ink);\nfont: inherit;\nfont-size: 0.85rem;\nfont-weight: 600;\ncursor: pointer;\n}\n.pen-text-row button:disabled {\nopacity: 0.45;\ncursor: default;\n}\nhtml.hwq-eink .pen-text-row button {\nbackground: #fff !important;\nborder-color: rgb(0 0 0 / 0.32) !important;\ncolor: #000 !important;\n}\nhtml, body {\noverscroll-behavior-y: contain;\n}\n.inkpad {\nuser-select: none;\n-webkit-user-select: none;\n}\n.pen-bar, .pen-task-topbar {\ntouch-action: manipulation;\n}\n.pen-pad-btn[hidden] {\ndisplay: none !important;\n}\n.inkpad textarea.pen-type {\nposition: absolute;\nz-index: 4;\nbox-sizing: content-box;\nmargin: 0;\npadding: 0;\nborder: 0;\nborder-radius: 0;\nbackground: transparent;\noutline: 1.5px dashed rgba(4, 120, 87, 0.55);\noutline-offset: 4px;\nresize: none;\noverflow: hidden;\nwhite-space: pre-wrap;\noverflow-wrap: break-word;\ncaret-color: currentColor;\nuser-select: text;\n-webkit-user-select: text;\n}\nhtml[data-pen-tool=\"type\"] .inkpad:not(.readonly) canvas {\ncursor: text;\ntouch-action: pan-y;\n}\n.pen-pad-btn.pen-type-btn,\n.pen-pad-btn.pen-symbol-btn {\nmin-width: 30px;\nfont-weight: 600;\n}\n.pen-pad-btn.pen-symbol-btn {\nfont-family: \"Cambria Math\", \"Segoe UI Symbol\", serif;\nfont-size: 16px;\n}\n.pen-pad-btn.pen-type-btn[aria-pressed=\"true\"],\n.pen-pad-btn.pen-symbol-btn[aria-pressed=\"true\"] {\nbackground: #ecfdf5;\nborder-color: #047857;\ncolor: #047857;\n}\n.pen-symbol-bar {\nposition: absolute;\nz-index: 5;\ndisplay: flex;\nflex-wrap: wrap;\ngap: 4px;\nmax-width: 260px;\npadding: 4px;\nbackground: #ffffff;\nborder: 1px solid #cbd5e1;\nborder-radius: 10px;\nbox-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);\n}\n.pen-symbol-bar button,\n.pen-sym-picks button {\nmin-width: 38px;\nheight: 38px;\npadding: 0 8px;\nborder: 1px solid #e2e8f0;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 21px/1 \"Cambria Math\", \"Segoe UI Symbol\", \"Apple Symbols\", serif;\ncursor: pointer;\n}\n.pen-symbol-bar button[aria-pressed=\"true\"] {\nborder-color: #047857;\nbackground: #ecfdf5;\n}\n.pen-symbol-bar .pen-symbol-ink,\n.pen-symbol-bar .pen-symbol-ai {\nfont: 14px/1 system-ui, sans-serif;\n}\n.pen-symbol-wait {\npadding: 8px;\ncolor: #334155;\nfont: 14px/1.3 system-ui, sans-serif;\n}\n.pen-sym-palette {\nposition: fixed;\nz-index: 2147483000;\ndisplay: grid;\ngap: 8px;\nwidth: 224px;\npadding: 8px;\nbackground: #ffffff;\nborder: 1px solid #cbd5e1;\nborder-radius: 12px;\nbox-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);\n}\n.pen-sym-canvas {\nwidth: 206px;\nheight: 206px;\nbackground: #ffffff;\nborder: 1px dashed #94a3b8;\nborder-radius: 8px;\ntouch-action: none;\ncursor: crosshair;\n}\n.pen-sym-picks {\ndisplay: flex;\nflex-wrap: wrap;\ngap: 4px;\nmin-height: 38px;\nalign-items: center;\n}\n.pen-sym-hint {\ncolor: #64748b;\nfont: 13px/1.3 system-ui, sans-serif;\n}\n.pen-sym-actions {\ndisplay: flex;\njustify-content: space-between;\n}\n.pen-sym-actions button {\npadding: 6px 12px;\nborder: 1px solid #cbd5e1;\nborder-radius: 8px;\nbackground: #ffffff;\ncolor: #111827;\nfont: 14px/1 system-ui, sans-serif;\ncursor: pointer;\n}\n.pen-copy-toast {\nposition: absolute;\ntop: 46px;\nright: 8px;\nz-index: 6;\ndisplay: flex;\ngap: 8px;\nalign-items: center;\npadding: 6px 10px;\nbackground: #0f172a;\ncolor: #ffffff;\nborder-radius: 8px;\nfont: 13px/1.3 system-ui, sans-serif;\n}\n.pen-copy-toast button {\npadding: 2px 8px;\nborder: 1px solid #a7f3d0;\nborder-radius: 6px;\nbackground: transparent;\ncolor: #a7f3d0;\nfont: inherit;\ncursor: pointer;\n}\nhtml.hwq-eink .pen-symbol-bar,\nhtml.hwq-eink .pen-sym-palette {\nbox-shadow: none;\nborder-color: #000000;\n}";
 document.head.append(style);
 try {
 const savedEink = localStorage.getItem("pen:eink");
@@ -8915,6 +8950,11 @@ document.documentElement.classList.add("hwq-eink");
 if (localStorage.getItem("pen:dark") === "1") document.documentElement.classList.add("pen-dark");
 if (localStorage.getItem("pen:focus") === "1") restoreTaskPane = true;
 if (localStorage.getItem("pen:easy") === "1") document.documentElement.classList.add("pen-easy-reading");
+const savedTextScale = Number(localStorage.getItem("pen:text-scale"));
+if (Number.isFinite(savedTextScale) && savedTextScale >= TEXT_SCALES[0] && savedTextScale <= TEXT_SCALES[TEXT_SCALES.length - 1]) {
+textScale = savedTextScale;
+document.documentElement.style.setProperty("--pen-text-scale", String(savedTextScale));
+}
 const savedWide = localStorage.getItem("pen:wide");
 if (savedWide === "1") document.documentElement.classList.add("pen-wide");
 else if (savedWide === "0") document.documentElement.classList.remove("pen-wide");

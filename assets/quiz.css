@@ -137,7 +137,28 @@ text-shadow: 0 0 4px #17191e, 0 0 4px #17191e, 0 0 4px #17191e;
 --hwq-line: #e2e8f0;
 --hwq-field: #7d8796;
 --hwq-tap: 46px;
+--hwq-base-fs: 16px;
+--hwq-text-scale: 1;
+--hwq-easy-mult: 1;
 color-scheme: light;
+}
+html {
+font-size: calc(var(--hwq-base-fs) * var(--hwq-text-scale) * var(--hwq-easy-mult));
+-webkit-text-size-adjust: 100%;
+text-size-adjust: 100%;
+}
+@media (pointer: coarse) and (min-width: 600px) {
+:root {
+--hwq-base-fs: clamp(19px, 2.25vw, 22px);
+}
+}
+@media (pointer: coarse) and (max-width: 599px) {
+:root {
+--hwq-base-fs: 17px;
+}
+}
+html.hwq-easy-reading {
+--hwq-easy-mult: 1.1;
 }
 * {
 box-sizing: border-box;
@@ -305,6 +326,17 @@ gap: 0.2rem;
 width: 100%;
 justify-content: flex-start;
 min-height: 34px;
+}
+.hwq-text-row {
+display: grid;
+grid-template-columns: 1fr 1fr 1fr;
+gap: 0.25rem;
+width: 100%;
+}
+.hwq-text-row .hwq-tool {
+justify-content: center;
+padding: 0 0.35rem;
+font-weight: 600;
 }
 .hwq-tool.on {
 background: var(--hwq-brand);

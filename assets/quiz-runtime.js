@@ -3542,7 +3542,7 @@ undo.disabled = !pad?.canUndo;
 redo.disabled = !pad?.canRedo;
 clear.disabled = !pad || pad.isEmpty;
 };
-const buildFor = [tools.tool, tools.color, tools.size, fingersDraw(), Boolean(pad?.figure), toolbarMenuOpen, easyReading, eInk].join();
+const buildFor = [tools.tool, tools.color, tools.size, fingersDraw(), Boolean(pad?.figure), toolbarMenuOpen, easyReading, eInk, textScale].join();
 if (buildFor === toolbarBuiltFor && bar.contains(toolbarEdits[0])) return showEdits(); // render() makes a new, empty bar
 toolbarBuiltFor = buildFor;
 const iconTool = (tool, icon, label) =>
@@ -3642,6 +3642,7 @@ fingersDraw() ? say("fingerDraws") : say("fingerScrolls"),
 ),
 easyButton(),
 eInkButton(),
+textSizeRow(),
 ),
 );
 fitScrollPadding();
@@ -4585,6 +4586,33 @@ if (checkable && !tutor) toast(`Auto-checked: ${score}/${checkable}. ${who} grad
 }
 let easyReading = Boolean(spec.easyReading);
 const easyKey = "hwq:easy-reading";
+const TEXT_SCALES = [0.85, 1, 1.15, 1.3, 1.45, 1.6];
+let textScale = 1;
+const textScaleKey = "hwq:text-scale";
+function setTextScale(next) {
+const clamped = Math.max(TEXT_SCALES[0], Math.min(TEXT_SCALES[TEXT_SCALES.length - 1], Math.round(Number(next) * 100) / 100 || 1));
+textScale = clamped;
+document.documentElement.style.setProperty("--hwq-text-scale", String(clamped));
+storage.set(textScaleKey, JSON.stringify(clamped)).catch(() => {});
+renderToolbar();
+}
+function stepTextScale(dir) {
+let idx = TEXT_SCALES.findIndex((s) => Math.abs(s - textScale) < 0.01);
+if (idx < 0) {
+idx = TEXT_SCALES.findIndex((s) => s >= textScale);
+if (idx < 0) idx = TEXT_SCALES.length - 1;
+}
+setTextScale(TEXT_SCALES[Math.max(0, Math.min(TEXT_SCALES.length - 1, idx + dir))]);
+}
+function textSizeRow() {
+return h(
+"div",
+{ class: "hwq-text-row", role: "group", "aria-label": "Text size" },
+h("button", { type: "button", class: "hwq-tool hwq-text-dec", title: "Smaller text", "aria-label": "Smaller text", disabled: textScale <= TEXT_SCALES[0] + 0.005, onclick: () => stepTextScale(-1) }, "A−"),
+h("button", { type: "button", class: "hwq-tool hwq-text-val", title: "Reset text size", disabled: Math.abs(textScale - 1) < 0.01, onclick: () => setTextScale(1) }, `${Math.round(textScale * 100)}%`),
+h("button", { type: "button", class: "hwq-tool hwq-text-inc", title: "Larger text", "aria-label": "Larger text", disabled: textScale >= TEXT_SCALES[TEXT_SCALES.length - 1] - 0.005, onclick: () => stepTextScale(1) }, "A+"),
+);
+}
 function easyButton() {
 return h(
 "button",
@@ -4617,11 +4645,15 @@ storage.set(eInkKey, JSON.stringify(eInk)).catch(() => {});
 say("eInkScreen"),
 );
 }
-Promise.all([load(storeKey), load(sessionKey), load(easyKey), load(eInkKey)]).then(([saved, session, easy, ink]) => {
+Promise.all([load(storeKey), load(sessionKey), load(easyKey), load(eInkKey), load(textScaleKey)]).then(([saved, session, easy, ink, scale]) => {
 if (typeof easy?.value === "boolean") easyReading = easy.value;
 document.documentElement.classList.toggle("hwq-easy-reading", easyReading);
 if (typeof ink?.value === "boolean") eInk = ink.value;
 document.documentElement.classList.toggle("hwq-eink", eInk);
+if (typeof scale?.value === "number" && scale.value >= TEXT_SCALES[0] && scale.value <= TEXT_SCALES[TEXT_SCALES.length - 1]) {
+textScale = scale.value;
+document.documentElement.style.setProperty("--hwq-text-scale", String(textScale));
+}
 Object.assign(answers, saved.value);
 restoreSession(session.value);
 render();
