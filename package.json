@@ -46,6 +46,9 @@
     "bin",
     "server",
     "examples",
+    "assets",
+    "scripts",
+    "references",
     "SKILL.md",
     "README.md"
   ],

@@ -16,6 +16,10 @@ Zero-dependency **e-ink & stylus worksheet Web Components** (`<pen-toolbar>`, `<
 
 ## Why `pen-sheet`?
 
+`pen-sheet` ships as both a standalone Web Components library and a **two-playbook agent skill** ([SKILL.md](./SKILL.md)):
+- **Playbook 1 (`pen-sheet` Web Components — default):** full-screen Boox/e-ink desk, horizontal top toolbar, typing + LaTeX + `∑` math symbol doodling, draw-on-SVG diagrams, timers, `vary` drills, and restorable single-PDF export (`dist/pen-sheet.js`).
+- **Playbook 2 (`quiz-builder` JSON spec CLI):** structured mixed quizzes (`choice` with auto-shuffle & diagnostic misconceptions, `short` spelling/accent checks, faded worked examples, `findMistake`, `compareSolutions`, `keyIdeas` brain dumps, localized UI `labels`, single-PDF export, and Wi-Fi serving with cross-quiz history via `scripts/build_quiz.py` & `scripts/serve_quiz.py`).
+
 Typing math, proofs, diagrams, and language drills into chat boxes hides how a learner actually thinks. `pen-sheet` lets any AI — or any teacher — ship a single HTML file where students **write naturally with a pen** and get **thoughtful, educational coaching** right on their work:
 
 - **🎓 Pedagogical freedom & test authoring:** Declare `points`, `rubric` criteria checklists, offline progressive `hint`s, and optional exam `timer`s directly on HTML tags. By default (`mode="coach"`), the AI teaches however helps best — Socratic guiding questions, misconception diagnosis, rich Markdown (`$math$`, `$$display math$$`, code blocks, tables, lists), custom mastery badges, rubric ticks, collapsible **💡 Hint** and **📖 Worked solution** toggles, and an **interactive follow-up tutor box** right under the feedback. (Prefer classic 4-verdict scoring? Set `<pen-submit mode="strict">`, or `<pen-submit mode="free">` for pure teacher letters.)
