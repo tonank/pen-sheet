@@ -1,6 +1,6 @@
 ---
 name: pen-sheet
-description: Build notebook-style stylus and e-ink interactive worksheets (<pen-toolbar>, <pen-input>, <pen-submit>) with real pressure-sensitive handwriting, native PDF/Notes round-trip, Socratic educational AI coaching, progressive-disclosure hints/solutions, red-pen markup, and interactive follow-up Q&A. Works across Claude Artifacts, ChatGPT, Gemini, Codex, Onyx Boox, iPad, and Surface. Use whenever someone asks for a handwritten test, practice sheet, study worksheet, diagram exercise, or shareable stylus page.
+description: Build notebook-style stylus and e-ink interactive worksheets (pen-toolbar, pen-input, pen-submit) with real pressure-sensitive handwriting, native PDF/Notes round-trip, Socratic educational AI coaching, progressive-disclosure hints/solutions, red-pen markup, and interactive follow-up Q&A. Works across Claude Artifacts, ChatGPT, Gemini, Codex, Onyx Boox, iPad, and Surface. Use whenever someone asks for a handwritten test, practice sheet, study worksheet, diagram exercise, or shareable stylus page.
 ---
 
 # pen-sheet
