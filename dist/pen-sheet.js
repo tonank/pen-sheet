@@ -124,10 +124,17 @@ const tools = {
 tool: "pen", // "pen" | "eraser" | "space" | "type" | "symbol"
 color: "#1f2937",
 size: 4,
-fingers: "auto", // "auto" | "draw" | "scroll"
+fingers: remembered("pen:fingers") === "draw" || remembered("pen:fingers") === "scroll" ? remembered("pen:fingers") : "auto", // "auto" | "draw" | "scroll"
 scratchOut: true,
-penSeen: false,
+penSeen: remembered("pen:stylus") === "1", // this device has shown a stylus before, so fingers scroll from the first touch
 };
+function remembered(key) {
+try {
+return localStorage.getItem(key);
+} catch {
+return null;
+}
+}
 const livePads = new WeakMap();
 // Page-side hooks for the typing box: shortcuts while typing, and what opens and closes beside it.
 const typing = { transform: null, opened: null, closed: null };
@@ -182,6 +189,7 @@ interruptInk();
 });
 function markPenSeen() {
 tools.penSeen = true;
+try { localStorage.setItem("pen:stylus", "1"); } catch {}
 window.dispatchEvent(new CustomEvent("scholar:pen-detected"));
 }
 const resizes = (action) => action.type === "space" || action.type === "room" || Boolean(action.grow);
@@ -597,7 +605,8 @@ const ry = t.radiusY || 0;
 const pointerType =
 t.touchType === "stylus" ? "pen"
 : t.touchType === "direct" ? "touch"
-: ((t.force > 0 && t.force < 1) || ((tools.penSeen || tools.fingers === "scroll") && rx <= 4 && ry <= 4)) ? "pen" : "touch";
+: rx > 4 || ry > 4 ? "touch" // a finger's contact patch; Android reports a finger's pressure as force too
+: (t.force > 0 && t.force < 1) || tools.penSeen || tools.fingers === "scroll" ? "pen" : "touch";
 const down = type === "pointerdown" || type === "pointermove";
 return {
 type,
@@ -7989,8 +7998,10 @@ save();
 };
 const toggleFingers = () => {
 tools.fingers = fingersDraw() ? "scroll" : "draw";
+try { localStorage.setItem("pen:fingers", tools.fingers); } catch {}
 refreshTools();
 };
+window.addEventListener("scholar:pen-detected", () => refreshTools());
 const clearPad = () => {
 const pad = currentPad();
 if (pad && !pad.readOnly && confirm(word("clearAsk"))) {

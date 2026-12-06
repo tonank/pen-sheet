@@ -5,7 +5,7 @@ description: "Build interactive handwritten quizzes, worksheets, homework sheets
 
 # pen-sheet — Handwritten Worksheets & Quizzes
 
-Build self-contained interactive worksheets and quizzes that students answer **by hand** (stylus, finger, or keyboard), with real pressure ink, palm rejection, scribble-to-erase, single-PDF export (with checker instructions for any AI), and AI coaching/grading.
+Build self-contained interactive worksheets and quizzes that students answer **by hand** (stylus, finger, or keyboard), with real pressure ink, palm rejection (on a stylus tablet only the stylus writes and fingers scroll), scribble-to-erase, single-PDF export (with checker instructions for any AI), and AI coaching/grading.
 
 Never rewrite or abbreviate the pen runtime by hand — always inline `dist/pen-sheet.js` (Playbook 1) or run `scripts/build_quiz.py` (Playbook 2).
 
