@@ -7272,9 +7272,10 @@ return;
 focusIndex = Math.max(0, Math.min(groups.length - 1, focusIndex));
 document.documentElement.classList.add("pen-focus", "pen-task-pane");
 document.documentElement.classList.toggle("pen-task-prompt-hidden", taskPromptHidden);
+const shown = new Set(groups[focusIndex].nodes); // parts of one section share its heading
 groups.forEach((g, idx) => {
 if (idx !== focusIndex) {
-g.nodes.forEach((n) => n.classList.add("pen-focus-hidden"));
+g.nodes.forEach((n) => shown.has(n) || n.classList.add("pen-focus-hidden"));
 g.el.pad.setMinCssHeight?.(0);
 }
 });
