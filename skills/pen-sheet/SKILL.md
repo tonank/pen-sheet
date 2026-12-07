@@ -26,6 +26,8 @@ Read the chosen playbook's reference file before authoring complex sheets.
 
 Write ordinary HTML using `<pen-header>`, `<pen-toolbar>`, `<pen-input>`, `<pen-reference>`, and `<pen-submit>` (see `references/pen-sheet.md` for all attributes, blueprints, and grading JSON).
 
+**Exercises with parts (a), b), c)…):** consider one `<pen-input>` per part, with the part printed at the top of its writing space: `problem="a) (2a + 3b) − (a − 4b)"`. Keep the shared instruction in the section's `<h2>`. The student then works directly under each part, as on a paper worksheet, instead of scrolling back up to copy it from the question text. The eraser and Clear never remove the printed part. Each part gets its own points, verdict, hint and full-screen page. Keep a single box when the parts build on one figure or one derivation.
+
 ```html
 <!doctype html>
 <html lang="en" class="hwq-eink">
