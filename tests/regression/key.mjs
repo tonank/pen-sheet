@@ -1,0 +1,15 @@
+import { CHROME } from "./env.mjs";
+import { chromium } from "playwright-core";
+import { serve } from "./serve.mjs";
+const repo = process.argv[2];
+const srv = await serve({ "/examples/builder.html": `${repo}/examples/builder.html`, "/dist/pen-sheet.js": `${repo}/dist/pen-sheet.js` });
+const browser = await chromium.launch({ executablePath: CHROME });
+const page = await browser.newPage({ acceptDownloads: true }); const errors = []; page.on("pageerror", (e) => errors.push(e.message));
+await page.goto(srv.base + "/examples/builder.html"); await page.waitForTimeout(400);
+await page.click("[data-starter=varied]"); await page.waitForTimeout(300);
+const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#btn-key")]);
+const text = await (await import("node:fs/promises")).readFile(await dl.path(), "utf8");
+const block = text.split("## ").find((b) => b.includes("Column addition")) ?? "";
+console.log(block.trim());
+console.log("KEY", /Printed in the writing space \(column\):\*\* \{a\} \+ \{b\}/.test(block) && /Numbers change for every student and retake:\*\* `a=105\.\.989; b=105\.\.989`/.test(block) ? "OK" : "FAIL", "errors", JSON.stringify(errors));
+await browser.close(); srv.close();

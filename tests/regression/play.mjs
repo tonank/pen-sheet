@@ -1,0 +1,13 @@
+import { CHROME } from "./env.mjs";
+import { chromium } from "playwright-core";
+import { serve } from "./serve.mjs";
+const repo = process.argv[2];
+const srv = await serve({ "/examples/play.html": `${repo}/examples/play.html`, "/dist/pen-sheet.js": `${repo}/dist/pen-sheet.js` });
+const spec = { title: "Shared", questions: [{ heading: "1. Column addition", prompt: "Add {a} and {b}.", label: "Add", paper: "grid", height: 200, points: 2, solution: "{a+b}", vary: "a=105..989; b=105..989", problem: "{a} + {b}", problemLayout: "column", svg: "none" }] };
+const hash = "j=" + Buffer.from(JSON.stringify(spec)).toString("base64url");
+const browser = await chromium.launch({ executablePath: CHROME });
+const page = await browser.newPage(); const errors = []; page.on("pageerror", (e) => errors.push(e.message));
+await page.goto(`${srv.base}/examples/play.html#${hash}`);
+await page.waitForFunction(() => document.querySelector("pen-input")?.pad?.laidOutWidth, null, { timeout: 15000 });
+console.log(JSON.stringify(await page.evaluate(() => { const p = document.querySelector("pen-input"); return { prompt: p.previousElementSibling.textContent, problem: p.getAttribute("problem"), layout: p.getAttribute("problem-layout"), band: p.pad.band?.height, solution: p.getAttribute("solution") }; })));
+console.log("errors", errors); await browser.close(); srv.close();

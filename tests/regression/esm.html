@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ESM import</title></head>
+<body>
+  <pen-input name="q1" label="Q1"></pen-input>
+  <script type="module">
+    import PenSheet, { PenInput, InkPad, tools } from "/dist/pen-sheet.esm.js";
+    window.esmResult = {
+      defaultIsGlobal: PenSheet === window.PenSheet && typeof PenSheet.exportState === "function",
+      penInputAlias: PenInput === PenSheet,
+      inkPad: typeof InkPad === "function" && InkPad === PenSheet.InkPad,
+      tools: !!tools && tools === PenSheet.tools,
+    };
+  </script>
+</body></html>

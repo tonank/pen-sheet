@@ -1,0 +1,158 @@
+// Regression checks for the swarm polish pass: grading states, fingers, click-to-type, Aa, LaTeX, ∑ clicks, themes, layout.
+import { setup, openQuiz, penWrite, clickHandIn, statusInfo, gradeReply, openAiBody } from "./grade-lib.mjs";
+
+const D = process.argv[2]; // only used to make the suite call explicit; grade-lib serves the repo's dist
+const { srv, browser } = await setup();
+const out = {};
+const errors = [];
+const reply = (body) => (r) => r.fulfill({ status: 200, contentType: "application/json", body: openAiBody(body) });
+const waitDone = (page) => page.waitForFunction(() => document.querySelector(".pen-feedback, .pen-retry-btn") || /couldn't be checked/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
+
+// 1. Saving after grading keeps the review on screen.
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: reply(gradeReply()) });
+  await penWrite(page, "q1");
+  await penWrite(page, "q2");
+  await clickHandIn(page);
+  await waitDone(page);
+  const pills = () => page.locator(".pen-score-pill").count();
+  const before = await pills();
+  const dl = page.waitForEvent("download").catch(() => null);
+  await page.evaluate(() => window.PenSheet.downloadBackup?.() ?? document.querySelector("pen-submit .pen-save-work, .pen-backup-btn")?.click());
+  await dl;
+  await page.waitForTimeout(400);
+  out.reviewKeptAfterSave = before === 1 && (await pills()) === 1;
+  out.saveNoteShown = await page.locator(".pen-status-note").count();
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 2. A cut-off reply is a failed check with Try again, and the answers stay editable.
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: reply('```json\n{"questions": [{"id": "q1", "verdict": "correct", "feedback": "Nice tree"}, {"id": "q2", "verdict": "incorr') });
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.truncatedFails = /incomplete/.test(st.status) && (await page.locator(".pen-retry-btn").count()) === 1 && st.verdicts.length === 0;
+  out.truncatedEditable = await page.evaluate(() => !document.querySelector("pen-input[name=q1]").pad.readOnly);
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 3. A refused key says so in plain words, with no Try again.
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: (r) => r.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { message: "Incorrect API key provided: sk-test." } }) }) });
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.keyRefusedPlain = /key set up on this page was refused/.test(st.status) && !/sk-test|platform\.openai/.test(st.status) && (await page.locator(".pen-retry-btn").count()) === 0;
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 4. A question the AI skipped says "Not checked"; an unanswered one counts as blank and keeps the full total.
+{
+  const qs = gradeReply().questions;
+  const { page, log } = await openQuiz(browser, srv, { chat: reply(gradeReply({ questions: [qs[0]] })) });
+  await penWrite(page, "q1");
+  await penWrite(page, "q2");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.skippedSaysNotChecked = await page.evaluate(() => /Not checked/.test(document.querySelector('.pen-feedback[data-for="q2"]')?.innerText ?? ""));
+  out.blankCounted = st.verdicts.includes("q3:blank") && st.verdicts.includes("q1:correct") && /4 \/ 7 pts/.test(st.status); // q2 is unchecked, q3 blank counts
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 5. Fingers, click-to-type, Aa, LaTeX, ∑ clicks and themes on the pane page.
+{
+  const { page, log } = await openQuiz(browser, srv, { grader: null });
+  const cdp = await page.context().newCDPSession(page);
+  const box = async (name) => page.locator(`pen-input[name=${name}] canvas`).first().boundingBox();
+  const strokes = (name) => page.evaluate((n) => document.querySelector(`pen-input[name=${n}]`).pad.strokes.length, name);
+  await page.locator("pen-input[name=q1] canvas").first().scrollIntoViewIfNeeded();
+  // Pen hover: fingers scroll now, but nothing is remembered until the pen touches the paper.
+  let b = await box("q1");
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: b.x + 100, y: b.y + 100, pointerType: "pen", button: "none", buttons: 0 });
+  out.hoverNotRemembered = await page.evaluate(() => window.PenSheet.tools.penSeen === true && localStorage.getItem("pen:stylus") === null);
+  await penWrite(page, "q1", { lines: 1 });
+  out.contactRemembered = await page.evaluate(() => localStorage.getItem("pen:stylus") === "1");
+  // A second finger right after the first: no ink, and the page pans.
+  await page.evaluate(() => { window.PenSheet.tools.fingers = "draw"; });
+  await page.waitForTimeout(800);
+  b = await box("q1");
+  const n0 = await strokes("q1");
+  const tp = (x, y, id) => ({ x, y, radiusX: 8, radiusY: 8, force: 0.4, id });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [tp(b.x + 150, b.y + 200, 1)] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [tp(b.x + 155, b.y + 190, 1)] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [tp(b.x + 155, b.y + 190, 1), tp(b.x + 250, b.y + 200, 2)] });
+  for (let i = 1; i <= 6; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [tp(b.x + 155, b.y + 190 - i * 20, 1), tp(b.x + 250, b.y + 200 - i * 20, 2)] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  out.twoFingersNoInk = (await strokes("q1")) === n0;
+  await page.evaluate(() => { window.PenSheet.tools.fingers = "auto"; });
+  // Click, then type: the dot becomes words.
+  await page.locator("pen-input[name=q2] canvas").first().scrollIntoViewIfNeeded();
+  b = await box("q2");
+  const before2 = await strokes("q2");
+  await page.mouse.click(b.x + 120, b.y + 160);
+  await page.keyboard.type("Hi -->");
+  await page.keyboard.type(" O(n\\log n) ");
+  await page.keyboard.press("Escape");
+  out.clickThenType = await page.evaluate((n0) => {
+    const items = document.querySelector("pen-input[name=q2]").pad.strokes;
+    const texts = items.filter((s) => typeof s.text === "string");
+    return { added: items.length - n0, text: texts.map((t) => t.text).join("|"), tool: window.PenSheet.tools.tool };
+  }, before2);
+  out.clickThenTypeOk = out.clickThenType.added === 1 && out.clickThenType.text.trim() === "Hi ⟶ O(n log n)";
+  // Aa on another box keeps typing on.
+  await page.evaluate(() => document.querySelector("pen-input[name=q3] .pen-type-btn")?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+  out.aaKeepsTyping = await page.evaluate(() => window.PenSheet.tools.tool === "type");
+  // ∑: a click is a dot, not a symbol.
+  await page.evaluate(() => { window.PenSheet.tools.tool = "symbol"; });
+  await page.locator("pen-input[name=q3] canvas").first().scrollIntoViewIfNeeded();
+  b = await box("q3");
+  const n3 = await strokes("q3");
+  await page.mouse.click(b.x + 300, b.y + 160);
+  await page.waitForTimeout(1500);
+  out.sigmaClickStaysDot = await page.evaluate((n) => {
+    const s = document.querySelector("pen-input[name=q3]").pad.strokes;
+    return { ok: s.length === n + 1 && typeof s.at(-1).text !== "string", n, now: s.map((x) => x.text ?? x.points.length) };
+  }, n3);
+  await page.evaluate(() => { window.PenSheet.tools.tool = "pen"; });
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 6. Layout: phone header keeps its title readable; the full-screen title keeps room next to the docked toolbar.
+{
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  const { page, log } = await openQuiz(browser, srv, { context, grader: null });
+  out.phoneTitleWidth = await page.evaluate(() => Math.round(document.querySelector(".pen-header-titles")?.getBoundingClientRect().width ?? -1));
+  await page.locator("pen-input[name=q1] .pen-expand-in").click();
+  await page.waitForTimeout(500);
+  out.paneLabelWidth = await page.evaluate(() => Math.round(document.querySelector(".pen-task-label")?.getBoundingClientRect().width ?? -1));
+  out.paneFocus = await page.evaluate(() => document.activeElement?.className ?? "");
+  errors.push(...log.errors);
+  await context.close();
+}
+{
+  const context = await browser.newContext({ viewport: { width: 992, height: 1323 }, hasTouch: true, deviceScaleFactor: 1.875 });
+  const { page, log } = await openQuiz(browser, srv, { context, grader: null });
+  await page.locator("pen-input[name=q1] .pen-expand-in").click();
+  await page.waitForTimeout(500);
+  out.booxPaneLabelWidth = await page.evaluate(() => Math.round(document.querySelector(".pen-task-label")?.getBoundingClientRect().width ?? -1));
+  // Dark mode turns e-ink off.
+  await page.evaluate(() => document.documentElement.classList.add("hwq-eink"));
+  await page.evaluate(() => document.querySelector("pen-toolbar .pen-dark-btn, pen-toolbar .pen-dark")?.click());
+  out.darkClearsEink = await page.evaluate(() => [document.documentElement.classList.contains("pen-dark"), document.documentElement.classList.contains("hwq-eink")].join());
+  errors.push(...log.errors);
+  await context.close();
+}
+const ok =
+  out.reviewKeptAfterSave && out.saveNoteShown === 1 && out.truncatedFails && out.truncatedEditable && out.keyRefusedPlain &&
+  out.skippedSaysNotChecked && out.blankCounted && out.hoverNotRemembered && out.contactRemembered && out.twoFingersNoInk &&
+  out.clickThenTypeOk && out.aaKeepsTyping && out.sigmaClickStaysDot.ok && out.phoneTitleWidth > 200 && out.paneLabelWidth > 40 &&
+  out.booxPaneLabelWidth > 40 && /pen-task-back/.test(out.paneFocus) && out.darkClearsEink === "true,false";
+console.log(JSON.stringify(out));
+console.log(ok ? "POLISH ALL_OK" : "POLISH FAIL", "errors", JSON.stringify(errors));
+await browser.close();
+srv.close();
+void D;

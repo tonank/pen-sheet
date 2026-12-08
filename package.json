@@ -54,5 +54,11 @@
   ],
   "engines": {
     "node": ">=22"
+  },
+  "scripts": {
+    "test": "bash tests/regression/run-all.sh"
+  },
+  "devDependencies": {
+    "playwright-core": "1.51.1"
   }
 }

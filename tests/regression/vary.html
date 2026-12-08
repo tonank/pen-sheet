@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Vary Harness</title></head>
+<body style="max-width:900px;margin:0 auto">
+<pen-toolbar></pen-toolbar>
+<section><h2>1. Fixed</h2><p id="p1">Compute {a} × {b} = ? (check: {a*b+1}, gcd {gcd(a*2,b*2)}, round {round(a/b,2)}) and keep $\frac{1}{2}$ and {x}.</p>
+<pen-input name="q1" vary="a=3..3; b=4..4" problem="{a} × {b}" problem-layout="column" solution="{a*b}" height="200"></pen-input></section>
+<section><h2>2. Rules</h2><p id="p2">{a},{b},{who}</p><pen-input name="q2" vary="a=1..2, b=1..2, who=Ana|Ben; a != b" height="120"></pen-input></section>
+<section><h2>3. Column add</h2><pen-input name="q3" vary="a=100..999; b=100..999" problem="{a} + {b}" problem-layout="column" paper="grid" height="200"></pen-input></section>
+<section><h2>4. Decimals</h2><pen-input name="q4" problem="12.5 + 3.75 + 8" problem-layout="column" paper="grid" height="150"></pen-input></section>
+<section><h2>5. Division</h2><pen-input name="q5" vary="d=3..9; q=21..99; n=d*q" problem="{n} ÷ {d}" problem-layout="division" paper="grid" height="250"></pen-input></section>
+<section><h2>6. Word problem</h2><pen-input name="q6" vary="who=Mia|Leo|Ana; n=3..9; p=2..6" problem="{who} buys {n} notebooks at €{p} each and pays with a €50 note. How much change does {who} get? Show your working." height="250"></pen-input></section>
+<section><h2>7. Plain</h2><pen-input name="q7" height="150"></pen-input></section>
+<pen-submit>Hand in</pen-submit>
+<script src="/pen-sheet.js"></script>
+</body></html>
