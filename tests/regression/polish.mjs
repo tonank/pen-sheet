@@ -50,6 +50,28 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
   errors.push(...log.errors);
   await page.context().close();
 }
+// 2c. Prose that starts with set notation is feedback, not a cut-off reply.
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: reply("{x | x > 0} contains the positive numbers, so your answer holds.") });
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.braceProseShown = !/couldn't be checked/.test(st.status) && /positive numbers/.test(await page.locator("body").innerText());
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 2d. A 429 is "busy" with Try again, even when the provider's text mentions the API key.
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: (r) => r.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ error: { message: "This API key has exceeded its rate limit." } }) }) });
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.rateLimitBusy = /busy/.test(st.status) && (await page.locator(".pen-retry-btn").count()) === 1;
+  errors.push(...log.errors);
+  await page.context().close();
+}
 // 3. A refused key says so in plain words, with no Try again.
 {
   const { page, log } = await openQuiz(browser, srv, { chat: (r) => r.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { message: "Incorrect API key provided: sk-test." } }) }) });
@@ -93,6 +115,46 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
   out.retryReopensSkipped = await page.evaluate(() => !document.querySelector("pen-input[name=q2]").pad.readOnly && document.querySelector("pen-input[name=q1]").pad.readOnly);
   errors.push(...log.errors);
   await page.context().close();
+}
+// 4b. Retry missed keeps coaching that came without a verdict.
+{
+  const first = { questions: [{ id: "q1", verdict: "incorrect", points: 0, feedback: "Recheck the merge step." }, { id: "q2", feedback: "Coaching note: try the 6 cell again." }], summary: "" };
+  const second = { questions: [{ id: "q1", verdict: "correct", points: 4, feedback: "Now it merges." }], summary: "" };
+  const { page, log } = await openQuiz(browser, srv, { chat: (r, n) => reply(n === 1 ? first : second)(r) });
+  await penWrite(page, "q1");
+  await penWrite(page, "q2");
+  await clickHandIn(page);
+  await waitDone(page);
+  await page.locator(".pen-retry-missed").first().click();
+  await page.waitForTimeout(300);
+  await penWrite(page, "q1", { dx: 40 });
+  await penWrite(page, "q3");
+  await clickHandIn(page);
+  await page.waitForFunction(() => /Now it merges/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
+  out.retryKeepsCoaching = await page.evaluate(() => { const g = window.PenSheet.exportState().graded?.grades ?? {}; return g.q1?.verdict === "correct" && /Coaching note/.test(g.q2?.feedback ?? ""); });
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 4c. Writing on another box ends click-to-type on the last dot, and a pen tap while typing counts as pen contact.
+{
+  const { page, log } = await openQuiz(browser, srv, { grader: null });
+  const q1 = await page.locator("pen-input[name=q1] canvas").first().boundingBox();
+  await page.mouse.click(q1.x + 200, q1.y + 60);
+  await penWrite(page, "q2");
+  await page.keyboard.press("a");
+  await page.waitForTimeout(200);
+  out.staleDotIgnored = await page.evaluate(() => !document.querySelector("pen-input[name=q1] textarea") && document.querySelector("pen-input[name=q1]").pad.strokes.length === 1);
+  const { page: p2, log: log2 } = await openQuiz(browser, srv, { grader: null });
+  await p2.evaluate(() => { localStorage.removeItem("pen:stylus"); window.PenSheet.tools.tool = "type"; });
+  await p2.locator("pen-input[name=q2] canvas").first().scrollIntoViewIfNeeded();
+  const b = await p2.locator("pen-input[name=q2] canvas").first().boundingBox();
+  const cdp = await p2.context().newCDPSession(p2);
+  for (const type of ["mousePressed", "mouseReleased"]) await cdp.send("Input.dispatchMouseEvent", { type, x: b.x + 120, y: b.y + 90, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1, pointerType: "pen", force: 0.5 });
+  await p2.waitForTimeout(200);
+  out.typingPenRemembered = await p2.evaluate(() => localStorage.getItem("pen:stylus") === "1");
+  errors.push(...log.errors, ...log2.errors);
+  await page.context().close();
+  await p2.context().close();
 }
 // 5. Fingers, click-to-type, Aa, LaTeX, ∑ clicks and themes on the pane page.
 {
@@ -180,6 +242,7 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
 const ok =
   out.reviewKeptAfterSave && out.saveNoteShown === 1 && out.truncatedFails && out.truncatedEditable && out.keyRefusedPlain &&
   out.cutInFirstFails && out.cutInFirstEditable && out.endpointRefusedPlain && out.retryOffersSkipped && out.retryReopensSkipped &&
+  out.braceProseShown && out.rateLimitBusy && out.retryKeepsCoaching && out.staleDotIgnored && out.typingPenRemembered &&
   out.skippedSaysNotChecked && out.blankCounted && out.hoverNotRemembered && out.contactRemembered && out.twoFingersNoInk &&
   out.clickThenTypeOk && out.aaKeepsTyping && out.sigmaClickStaysDot.ok && out.phoneTitleWidth > 200 && out.paneLabelWidth > 40 &&
   out.booxPaneLabelWidth > 40 && /pen-task-back/.test(out.paneFocus) && out.darkClearsEink === "true,false";
