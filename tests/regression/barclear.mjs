@@ -1,9 +1,10 @@
+import { fileURLToPath } from "node:url";
 import { CHROME } from "./env.mjs";
 // The pad's corner buttons never cover a printed problem: on a narrow pad the paper starts below them, and ink and typing still land under the pointer.
 import { chromium } from "playwright-core";
 import { serve } from "./serve.mjs";
 const bundle = process.argv[2];
-const srv = await serve({ "/": new URL("barclear.html", import.meta.url).pathname.slice(1), "/pen-sheet.js": bundle });
+const srv = await serve({ "/": fileURLToPath(new URL("barclear.html", import.meta.url)), "/pen-sheet.js": bundle });
 const browser = await chromium.launch({ executablePath: CHROME });
 const errors = []; const out = {};
 const covered = (page, n) => page.evaluate((n) => {
@@ -20,7 +21,7 @@ for (const [w, touch] of [[600, true], [992, true], [1280, false]]) { const boox
   const page = await ctx.newPage(); page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(srv.base + "/"); await page.evaluate(() => localStorage.clear()); await page.reload();
   await page.waitForFunction(() => [...document.querySelectorAll("pen-input")].every((p) => p.pad?.laidOutWidth));
-  out[w] = { coveredLong: await covered(page, "long"), coveredShort: await covered(page, "short"), coveredCol: await covered(page, "col"), stripLong: await strip(page, "long"), stripShort: await strip(page, "short") };
+  out[w] = { coveredLong: await covered(page, "long"), coveredShort: await covered(page, "short"), coveredCol: await covered(page, "col"), stripLong: await strip(page, "long"), stripShort: await strip(page, "short"), stripCol: await strip(page, "col") };
   if (w === 600) {
     // Ink lands under the pointer below the strip.
     const c = await page.locator("pen-input[name=long] canvas").first().boundingBox();
@@ -36,6 +37,6 @@ for (const [w, touch] of [[600, true], [992, true], [1280, false]]) { const boox
   }
   await ctx.close();
 }
-const ok = Object.values(out).every((o) => !o.coveredLong && !o.coveredShort && !o.coveredCol) && out[600].stripLong > 0 && out[600].stripShort === 0 && out[992].stripLong > 0 && out[1280].stripLong === 0 && out[600].inkOffset <= 2 && out[600].typeOffset <= 40;
+const ok = Object.values(out).every((o) => !o.coveredLong && !o.coveredShort && !o.coveredCol) && out[600].stripLong > 0 && out[600].stripShort === 0 && out[992].stripLong > 0 && out[1280].stripLong === 0 && Object.values(out).every((o) => o.stripCol === 0) && out[600].inkOffset <= 2 && out[600].typeOffset <= 40;
 console.log(JSON.stringify(out)); console.log(ok ? "BARCLEAR ALL_OK" : "BARCLEAR FAIL", "errors", JSON.stringify(errors));
 await browser.close(); srv.close();

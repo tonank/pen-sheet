@@ -382,8 +382,8 @@ return fig;
 // A stacked or bracketed problem's extent, from the coordinates it draws at.
 function extentOf(svg) {
 const nums = (re) => [...svg.matchAll(re)].map((m) => Number(m[1]));
-const xs = nums(/s(?:x|x1|x2)="([d.]+)"/g).concat(nums(/[MQ]([d.]+) /g));
-const ys = nums(/s(?:y|y1|y2)="([d.]+)"/g);
+const xs = nums(/\s(?:x|x1|x2)="([\d.]+)"/g).concat(nums(/[MQ]([\d.]+) /g));
+const ys = nums(/\s(?:y|y1|y2)="([\d.]+)"/g);
 if (!xs.length || !ys.length) return [0, 0, PAPER_WIDTH, CELL * 3];
 return [0, Math.max(0, Math.min(...ys) - DIGIT_SIZE), Math.max(...xs) + DIGIT_SIZE, Math.max(...ys)];
 }
