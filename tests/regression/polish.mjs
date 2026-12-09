@@ -246,6 +246,9 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
   await page.locator("pen-toolbar .pen-nav-btn").first().click(); // the jump is worked out while the navigator is open
   out.nextGoesToUnchecked = await page.evaluate(() => [...document.querySelectorAll("pen-toolbar .pen-nav-jump")].some((b) => !b.hidden && /#2\b/.test(b.textContent)));
   await page.locator("pen-toolbar .pen-nav-btn").first().click();
+  await page.evaluate(() => { window.__copied = ""; navigator.clipboard.writeText = async (t) => { window.__copied = t; }; });
+  await page.locator(".pen-practice-weak").first().click();
+  out.weakSpotsNameUnchecked = await page.waitForFunction(() => window.__copied, null, { timeout: 3000 }).then(() => page.evaluate(() => /not checked yet/.test(window.__copied))).catch(() => false);
   // Retry missed sends the skipped answer again and keeps the correct one locked.
   const retryBtn = page.locator(".pen-retry-missed");
   out.retryOffersSkipped = (await retryBtn.count()) === 1 && /\(2\)/.test(await retryBtn.first().textContent());
@@ -364,6 +367,19 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
   await clickHandIn(page);
   await page.waitForFunction(() => /NEW grade|OLD grade/.test(document.body.innerText) && document.querySelector(".pen-score-pill"), null, { timeout: 15000 }).catch(() => {});
   out.importEndsRetry = await page.evaluate(() => window.PenSheet.exportState().graded?.grades?.q1?.feedback === "NEW grade.");
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 4k. A failed upload after a review leaves the review on screen and the answers locked.
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: (r, n) => reply(n === 1 ? gradeReply() : { questions: [] })(r) });
+  await penWrite(page, "q1");
+  await penWrite(page, "q2");
+  await clickHandIn(page);
+  await waitDone(page);
+  await page.locator("input.pen-boox-file").first().setInputFiles({ name: "work.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64") });
+  await page.waitForFunction(() => /Could not grade the uploaded file/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
+  out.failedUploadKeepsReview = await page.evaluate(() => /Could not grade the uploaded file/.test(document.body.innerText) && Boolean(document.querySelector(".pen-score-pill")) && document.querySelector("pen-input[name=q1]").pad.readOnly);
   errors.push(...log.errors);
   await page.context().close();
 }
@@ -497,7 +513,7 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
 const ok =
   out.reviewKeptAfterSave && out.saveNoteShown === 1 && out.truncatedFails && out.truncatedEditable && out.keyRefusedPlain &&
   out.cutInFirstFails && out.cutInFirstEditable && out.endpointRefusedPlain && out.retryOffersSkipped && out.retryReopensSkipped &&
-  out.upperFenceCutFails && out.pollRetriedAfter429 && out.unansweredPollsNotBusy &&out.needsWorkCountsUnchecked && out.nextGoesToUnchecked && out.failedUploadKeepsRetryLocks && out.importEndsRetry && out.dotBehindDialogIgnored && out.summaryOnlyShown && out.emptyObjectFails && out.otherStatusNamed && out.pollBusy && out.pdfSaysNotChecked && out.jsonExampleProseShown && out.pollRefusedPlain && out.uploadNoMisread && out.emptyUploadFails && out.proseRetryKeepsUnresolved && out.teacherVerdictClearsUnchecked && out.uploadNoRetryMissed &&
+  out.upperFenceCutFails && out.pollRetriedAfter429 && out.failedUploadKeepsReview && out.weakSpotsNameUnchecked && out.unansweredPollsNotBusy &&out.needsWorkCountsUnchecked && out.nextGoesToUnchecked && out.failedUploadKeepsRetryLocks && out.importEndsRetry && out.dotBehindDialogIgnored && out.summaryOnlyShown && out.emptyObjectFails && out.otherStatusNamed && out.pollBusy && out.pdfSaysNotChecked && out.jsonExampleProseShown && out.pollRefusedPlain && out.uploadNoMisread && out.emptyUploadFails && out.proseRetryKeepsUnresolved && out.teacherVerdictClearsUnchecked && out.uploadNoRetryMissed &&
   out.braceProseShown && out.rateLimitBusy && out.unauthorizedQuotaRefused && out.unauthorizedWordingIgnored && out.retryKeepsCoaching && out.staleDotIgnored && out.hiddenDotIgnored && out.typingPenRemembered &&
   out.skippedSaysNotChecked && out.blankCounted && out.hoverNotRemembered && out.contactRemembered && out.twoFingersNoInk &&
   out.clickThenTypeOk && out.aaKeepsTyping && out.sigmaClickStaysDot.ok && out.phoneTitleWidth > 200 && out.paneLabelWidth > 40 &&

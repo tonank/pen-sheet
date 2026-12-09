@@ -1165,7 +1165,7 @@ const { grades, summary } = normalized;
 const markdown = coachingOf(normalized, parsed, reply);
 if (Object.keys(grades).length || retry) {
 for (const it of targetItems) {
-if (grades[it.q.id]) continue;
+if (Object.hasOwn(grades, it.q.id)) continue;
 const answered = it.inks.length || (it.typed && String(it.typed).trim());
 const stub = answered ? { id: it.q.id, feedback: word("notChecked") } : { id: it.q.id, verdict: "blank" };
 Object.assign(grades, normalizeGrades({ questions: [stub] }, [it.q]).grades);
@@ -1416,9 +1416,11 @@ const conf = confidences.get(f.id);
 const isWeak = verdict === "partial" || verdict === "incorrect" || verdict === "blank";
 const isConfMistake = conf === "sure" && (verdict === "incorrect" || verdict === "partial");
 const isLuckyGuess = conf === "guess" && verdict === "correct";
-if (!isWeak && !f.flagged && !isLuckyGuess) continue;
+const unassessed = !verdict && Boolean(g?.unchecked);
+if (!isWeak && !f.flagged && !isLuckyGuess && !unassessed) continue;
 const notes = [];
 if (verdict) notes.push(`status: ${verdict}${!g && sc ? " (self-checked)" : ""}`);
+else if (unassessed) notes.push("status: not checked yet (unassessed, not marked wrong)");
 if (isConfMistake) notes.push("CONFIDENT MISTAKE (prioritize refuting this misconception!)");
 else if (isLuckyGuess) notes.push("guessed right (verify understanding with a fresh variant)");
 if (f.flagged) notes.push("flagged by student for review");
@@ -4194,10 +4196,16 @@ return graded;
 } catch (err) {
 if (mine !== run) return null;
 console.warn("Grading uploaded file failed:", err);
+const reason = err?.message ? ` (${String(err.message).slice(0, 160)})` : "";
+const alert = h("p", { role: "alert" }, `Could not grade the uploaded file right now${reason}. Try again, or paste the file into your AI chat.`);
+if (graded) {
+showFeedback(); // the earlier review comes back on screen, locked, with the error beside it
+tell(alert);
+return null;
+}
 lock(false);
 reapplyRetryLocks();
-const reason = err?.message ? ` (${String(err.message).slice(0, 160)})` : "";
-status(h("p", { role: "alert" }, `Could not grade the uploaded file right now${reason}. Try again, or paste the file into your AI chat.`));
+status(alert);
 return null;
 }
 }
