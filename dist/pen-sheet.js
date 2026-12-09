@@ -198,11 +198,19 @@ if (stylusRemembered) return;
 stylusRemembered = true;
 try { localStorage.setItem("pen:stylus", "1"); } catch {}
 }
+let dotPad = null; // the pad a mouse last clicked a lone dot on, so typing next turns the dot into words
 const resizes = (action) => action.type === "space" || action.type === "room" || Boolean(action.grow);
 function erases(e) {
 return tools.tool === "eraser" || (e.buttons & 32) !== 0 || (e.type === "pointerdown" && e.button === 5) || (e.pointerType === "pen" && (e.buttons & 2) !== 0);
 }
 const penContact = (e) => (e.buttons & 1) !== 0 || e.pressure > 0;
+document.addEventListener("keydown", (e) => {
+const pad = dotPad;
+if (!pad?.lastDot || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || [...e.key].length !== 1 || e.key === " ") return;
+if (tools.tool !== "pen" || performance.now() - pad.lastDot.at > 20000 || !pad.el.isConnected) return;
+if (e.target?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
+if (pad.typeFromDot(e.key)) e.preventDefault();
+});
 function fingersDraw() {
 return tools.fingers === "auto" ? !tools.penSeen : tools.fingers === "draw";
 }
@@ -754,6 +762,7 @@ this.#repaint(this.#eraseAt(this.active.last));
 const p = this.#point(e);
 const stroke = { color: tools.color, size: tools.size, points: [p] };
 this.active = { pointerId: e.pointerId, pointerType: e.pointerType, kind: "draw", stroke, pressure: p[2], hasPressure: isPen, holdAt: p, line: false, lastRawTime: -Infinity, t0: e.timeStamp };
+this.lastPointerType = e.pointerType;
 if (isTouch) fingerWrote = true;
 this.strokes.push(stroke);
 drawStroke(this.ctx, stroke, 0, false);
@@ -1123,8 +1132,37 @@ this.layout(); // a new size redraws everything anyway
 drawTail(this.ctx, stroke);
 }
 if (tools.tool === "symbol" && this.onSymbol) this.#queueSymbol(stroke);
+const xs = stroke.points.map((q) => q[0]);
+const ys = stroke.points.map((q) => q[1]);
+if (this.lastPointerType === "mouse" && tools.tool === "pen" && Math.max(...xs) - Math.min(...xs) < 4 && Math.max(...ys) - Math.min(...ys) < 4) {
+dotPad = this;
+this.lastDot = { stroke, at: performance.now() };
+}
 }
 this.onChange();
+}
+// Typing right after a mouse click: the dot the click left becomes a typing box that starts with the key.
+typeFromDot(key) {
+const dot = this.lastDot;
+this.lastDot = null;
+if (!dot || this.readOnly || !this.strokes.includes(dot.stroke)) return false;
+this.swapItems([dot.stroke], []);
+tools.tool = "type";
+window.dispatchEvent(new CustomEvent("pen:tool-changed"));
+this.#openEditor(dot.stroke.points[0].slice(0, 2));
+const ta = this.editor?.ta;
+if (!ta) return false;
+if (!document.execCommand?.("insertText", false, key)) {
+ta.setRangeText(key, ta.selectionStart, ta.selectionEnd, "end");
+ta.dispatchEvent(new Event("input"));
+}
+return true;
+}
+// Aa from the keyboard: a typing box on the first free line under what is there.
+typeBelow() {
+if (this.readOnly || this.destroyed) return;
+const bottom = this.strokes.length ? unionOf(this.strokes)[3] : 0;
+this.#openEditor([24, Math.max(bottom + LINE_GAP * 0.5, LINE_GAP + 1)]);
 }
 #growFor(stroke) {
 if (this.height >= MAX_HEIGHT) return null;
@@ -1188,12 +1226,12 @@ if (g) {
 clearTimeout(g.timer);
 const gb = unionOf(g.strokes);
 const b = boundsOf(stroke);
-const reach = Math.max(LINE_GAP * 0.6, (gb[3] - gb[1]) * 0.6);
+const reach = Math.max(LINE_GAP * 0.6, Math.max(gb[2] - gb[0], gb[3] - gb[1]) * 0.6);
 if (b[0] > gb[2] + reach || b[2] < gb[0] - reach || b[1] > gb[3] + reach || b[3] < gb[1] - reach) this.flushSymbol();
 }
 this.symbolGroup ??= { strokes: [], timer: 0 };
 this.symbolGroup.strokes.push(stroke);
-this.symbolGroup.timer = setTimeout(() => this.flushSymbol(), SYMBOL_PAUSE_MS);
+this.symbolGroup.timer = setTimeout(() => this.flushSymbol(), this.lastPointerType === "mouse" ? SYMBOL_PAUSE_MS * 1.6 : SYMBOL_PAUSE_MS);
 }
 flushSymbol() {
 const g = this.symbolGroup;
@@ -1201,6 +1239,8 @@ this.symbolGroup = null;
 if (!g) return;
 clearTimeout(g.timer);
 const live = g.strokes.filter((s) => this.strokes.includes(s));
+const box = live.length ? unionOf(live) : null;
+if (box && box[2] - box[0] < 14 && box[3] - box[1] < 14) return; // a click or a dot stays ink
 if (live.length && !this.destroyed && !this.readOnly) this.onSymbol?.(this, live);
 }
 // The typing box: a textarea laid exactly over the item's place on the paper, in the same hand-lettered type,
@@ -1249,7 +1289,7 @@ const lined = !this.figure && this.paper !== "blank";
 const right = this.paperWidth || PAPER_WIDTH;
 const x0 = Math.max(4, Math.min(x - 2, right - 160));
 // On lined paper the words sit on the line below the tap, as handwriting does.
-const baseline = lined ? Math.max(1, Math.ceil(y / LINE_GAP)) * LINE_GAP - 5 : y + TYPE_FONT * 0.35;
+const baseline = lined ? Math.max(2, Math.ceil(y / LINE_GAP)) * LINE_GAP - 5 : y + TYPE_FONT * 0.35;
 return makeText({ x: x0, baseline, lh: lined ? LINE_GAP : undefined, w: right - x0 - 12, color: tools.color });
 }
 #placeEditor() {
@@ -2143,7 +2183,7 @@ const LOWERED = { 0: "₀", 1: "₁", 2: "₂", 3: "₃", 4: "₄", 5: "₅", 6:
 const VULGAR = { "1/2": "½", "1/3": "⅓", "2/3": "⅔", "1/4": "¼", "3/4": "¾", "1/5": "⅕", "2/5": "⅖", "3/5": "⅗", "4/5": "⅘", "1/6": "⅙", "5/6": "⅚", "1/7": "⅐", "1/8": "⅛", "3/8": "⅜", "5/8": "⅝", "7/8": "⅞", "1/9": "⅑", "1/10": "⅒" };
 const ROOTS = { 3: "∛", 4: "∜" };
 // ASCII spellings people type without LaTeX.
-const ASCII = [["<=>", "⇔"], ["<->", "↔"], ["->", "→"], ["<-", "←"], ["=>", "⇒"], ["<=", "≤"], [">=", "≥"], ["!=", "≠"], ["+-", "±"], ["~=", "≈"]];
+const ASCII = [["<-->", "⟷"], ["-->", "⟶"], ["<--", "⟵"], ["==>", "⟹"], ["<=>", "⇔"], ["<->", "↔"], ["->", "→"], ["<-", "←"], ["=>", "⇒"], ["<=", "≤"], [">=", "≥"], ["!=", "≠"], ["+-", "±"], ["~=", "≈"]];
 // One argument: a {group}, a \command, or a single character (a run of digits, so 2^10 reads as 2¹⁰).
 function readArg(src, i) {
   while (src[i] === " ") i++;
@@ -2251,7 +2291,7 @@ function latexToText(src) {
         continue;
       }
       if (COMMANDS[name] !== undefined) out += COMMANDS[name];
-      else if (FUNCTIONS.includes(name)) out += name;
+      else if (FUNCTIONS.includes(name)) out += (/[\p{L}\p{N}]$/u.test(out) ? " " : "") + name; // n\log n reads n log n
       else out += m[0];
       i += m[0].length;
       continue;
@@ -2383,6 +2423,10 @@ function toLatex(text) {
 // becomes its characters. The run is the text back to the last space outside braces; inside open braces nothing
 // changes yet. One Ctrl+Z puts the LaTeX back.
 function expandShortcut(ta, e) {
+  if (e.inputType === "historyUndo" && ta.selectionStart !== ta.selectionEnd) {
+    ta.setSelectionRange(ta.selectionEnd, ta.selectionEnd);
+    return;
+  }
   const typed = e.inputType === "insertLineBreak" ? "\n" : e.inputType === "insertText" ? e.data ?? "" : "";
   if (!/^[\s.,;:!?)\]]$/.test(typed) || ta.selectionStart !== ta.selectionEnd) return;
   const end = ta.selectionStart - typed.length;
@@ -8028,6 +8072,7 @@ window.addEventListener("scholar:pen-detected", (e) => {
 refreshTools();
 if (e.detail?.fingerWrote && tools.fingers === "auto") toast(word("fingersNowScroll"));
 });
+window.addEventListener("pen:tool-changed", () => refreshTools());
 const clearPad = () => {
 const pad = currentPad();
 if (pad && !pad.readOnly && confirm(word("clearAsk"))) {
@@ -8440,9 +8485,11 @@ title: word("typeTool"),
 "aria-pressed": String(tools.tool === "type"),
 onclick: (e) => {
 e.stopPropagation();
+const here = activePad === this.pad;
 activePad = this.pad;
-tools.tool = tools.tool === "type" ? "pen" : "type";
+tools.tool = tools.tool === "type" && here ? "pen" : "type";
 refreshTools();
+if (tools.tool === "type" && e.detail === 0) this.pad.typeBelow();
 },
 },
 "Aa",
