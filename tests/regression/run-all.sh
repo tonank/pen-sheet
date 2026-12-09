@@ -7,6 +7,7 @@ cd "$H"
 fail=0
 check() { local name="$1" out="$2" pattern="$3"; if grep -qE "$pattern" <<<"$out"; then echo "PASS $name"; else echo "FAIL $name"; echo "$out" | tail -8 | sed 's/^/    /'; fail=1; fi; }
 node --check "$D" || fail=1
+out=$(timeout 60 node esm.mjs 2>&1); check "esm: import gives the same PenSheet, PenInput, InkPad and tools as the script tag" "$out" "ESM ALL_OK errors \[\]"
 out=$(node erase.mjs "$D" gpu 2>&1); check "erase: pixel-exact and fast" "$out" '"pixelDiffVsFullRedraw":0,"undoPixelDiff":0'
 ms=$(grep -o '"ms":[0-9.]*' <<<"$out" | cut -d: -f2); [ -n "$ms" ] && awk -v m="$ms" 'BEGIN{exit !(m<120)}' && echo "PASS erase: ${ms}ms < 120ms" || { echo "FAIL erase: ${ms}ms"; fail=1; }
 out=$(node pane.mjs "$D" 2>&1)
