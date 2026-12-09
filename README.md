@@ -98,6 +98,12 @@ Using ChatGPT or Gemini? Paste [examples/chatgpt-instructions.md](./examples/cha
 - Raw model reply (JSON or plain Markdown): `{ "reply": "..." }`
 - Async polling job: `{ "id": "...", "pollUrl": "/.../poll/..." }`
 
+## Development
+
+- Edit `src/`, then run `bun run build`. The build concatenates the modules in the order listed in [scripts/build.mjs](./scripts/build.mjs), inlines `src/styles.css`, and writes `dist/pen-sheet.js`. It also copies `SKILL.md` to `skills/pen-sheet/SKILL.md`. Commit the generated files too: the CDN serves `dist/` straight from the repo.
+- `dist/pen-sheet.esm.js` and `dist/pen-sheet.d.ts` are written by hand. The ES module imports the bundle and re-exports `PenSheet`, `PenInput`, `InkPad` and `tools`.
+- Run `bun install` once, then `bun run test`. The suite fails if a generated file is stale. It drives Chrome through `playwright-core` and prints one PASS or FAIL line per check. If Chrome is not in its usual place, set `CHROME_PATH`. Screenshots and saved PDFs go to `tests/regression/out/`.
+
 ## License
 
 MIT
