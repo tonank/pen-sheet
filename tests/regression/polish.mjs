@@ -199,6 +199,20 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
   errors.push(...log.errors);
   await page.context().close();
 }
+// 3d2. A 429 followed by polls that get no answer at all is not called busy.
+{
+  const { page, log } = await openQuiz(browser, srv, { grader: null });
+  let polls = 0;
+  await page.route("https://grader.example/**", (r) => /\/grade$/.test(r.request().url()) ? r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ pollUrl: "https://grader.example/poll/1" }) }) : ++polls === 1 ? r.fulfill({ status: 429, contentType: "application/json", body: "{}" }) : r.abort());
+  await page.evaluate(() => window.PenSheet.configure({ endpoint: "https://grader.example/grade" }));
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await page.waitForFunction(() => /couldn't be checked/.test(document.body.innerText), null, { timeout: 90000 }).catch(() => {});
+  const st = await statusInfo(page);
+  out.unansweredPollsNotBusy = /couldn't be checked/.test(st.status) && !/busy/.test(st.status);
+  errors.push(...log.errors);
+  await page.context().close();
+}
 // 3e. One 429 on the poll is waited out, and the accepted job's grade arrives.
 {
   const { page, log } = await openQuiz(browser, srv, { grader: null });
@@ -483,7 +497,7 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
 const ok =
   out.reviewKeptAfterSave && out.saveNoteShown === 1 && out.truncatedFails && out.truncatedEditable && out.keyRefusedPlain &&
   out.cutInFirstFails && out.cutInFirstEditable && out.endpointRefusedPlain && out.retryOffersSkipped && out.retryReopensSkipped &&
-  out.upperFenceCutFails && out.pollRetriedAfter429 && out.needsWorkCountsUnchecked && out.nextGoesToUnchecked && out.failedUploadKeepsRetryLocks && out.importEndsRetry && out.dotBehindDialogIgnored && out.summaryOnlyShown && out.emptyObjectFails && out.otherStatusNamed && out.pollBusy && out.pdfSaysNotChecked && out.jsonExampleProseShown && out.pollRefusedPlain && out.uploadNoMisread && out.emptyUploadFails && out.proseRetryKeepsUnresolved && out.teacherVerdictClearsUnchecked && out.uploadNoRetryMissed &&
+  out.upperFenceCutFails && out.pollRetriedAfter429 && out.unansweredPollsNotBusy &&out.needsWorkCountsUnchecked && out.nextGoesToUnchecked && out.failedUploadKeepsRetryLocks && out.importEndsRetry && out.dotBehindDialogIgnored && out.summaryOnlyShown && out.emptyObjectFails && out.otherStatusNamed && out.pollBusy && out.pdfSaysNotChecked && out.jsonExampleProseShown && out.pollRefusedPlain && out.uploadNoMisread && out.emptyUploadFails && out.proseRetryKeepsUnresolved && out.teacherVerdictClearsUnchecked && out.uploadNoRetryMissed &&
   out.braceProseShown && out.rateLimitBusy && out.unauthorizedQuotaRefused && out.unauthorizedWordingIgnored && out.retryKeepsCoaching && out.staleDotIgnored && out.hiddenDotIgnored && out.typingPenRemembered &&
   out.skippedSaysNotChecked && out.blankCounted && out.hoverNotRemembered && out.contactRemembered && out.twoFingersNoInk &&
   out.clickThenTypeOk && out.aaKeepsTyping && out.sigmaClickStaysDot.ok && out.phoneTitleWidth > 200 && out.paneLabelWidth > 40 &&

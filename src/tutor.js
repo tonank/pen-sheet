@@ -256,6 +256,7 @@ let lastPollStatus = 0;
 try {
 while (stillWanted()) {
 let polled = null;
+lastPollStatus = 0; // a poll that gets no answer at all says nothing about rate limits
 try {
 const poll = await fetchWithin(AGENT_ASK_MS, pollUrl, { headers: endpointHeaders() });
 if (poll.status === 404 || poll.status === 410) throw new Error("Grading server lost the request");
