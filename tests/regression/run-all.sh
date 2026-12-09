@@ -22,7 +22,7 @@ check "pane: no page errors" "$out" 'errors \[\]'
 out=$(node fresh.mjs "$D" new 2>&1); check "pane: Back on preference-open stays" "$out" 'new after Back: / pane=false'
 out=$(node vary.mjs "$D" 2>&1)
 check "vary: persists over reload" "$out" 'same after reload: true'
-check "vary: band exported" "$out" '"box":\[0,0,'
+check "vary: band exported" "$out" '"box":\[0,0,[^]]*\],"figureOmitted":false'
 out=$(node example.mjs "$R" "$H/out/example-run.png" 2>&1); check "example: 200-roll constraints" "$out" '"subtractionNeedsExchange":true,"multiplicandsNotRound":true,"divisionExact":true,"changePositive":true,"noUnfilledBraces":true,"fractionSumExactAndLowest":true'
 out=$(node play.mjs "$R" 2>&1); check "share link: vary+problem" "$out" '"layout":"column","band":154'
 out=$(timeout 170 node review2.mjs "$D" 2>&1)

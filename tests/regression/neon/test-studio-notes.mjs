@@ -138,7 +138,7 @@ console.log("\n=== 3. Studio builder.html: Answer Key & fraction import/export r
   const block2 = key2.split("## ").find((b) => b.includes("Column addition")) ?? "";
   console.log("\nWhen SVG diagram is also selected:");
   console.log("Exported HTML contains problem= attr?", exportedHtml.includes('problem="{a}/{b} + 1/6 ="'));
-  console.log("Answer key still claims Printed in writing space?", block2.includes("Printed in the writing space"));
+  console.log("Answer key still claims Printed in writing space?", block2 ? block2.includes("Printed in the writing space") : "missing block");
   console.log("Answer key block:\n" + block2.trim());
 
   await page.close();
