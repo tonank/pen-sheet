@@ -36,9 +36,9 @@ out=$(node fit.mjs "$D" 2>&1); check "pane: fits screen at desktop, boox, phone,
 out=$(node swipe.mjs "$D" 2>&1); check "pane: swipe turns; slow, vertical, pen and scratchpad swipes do not" "$out" "SWIPE ALL_OK"
 out=$(node wrap.mjs "$D" 2>&1); check "problem: wrapped text stays inside the paper" "$out" "worst right edge \(serif fonts\): [0-9]+ OK"
 out=$(node notation.mjs "$D" 2>&1); check "problem: x^2, a_1, sqrt, <= print as symbols" "$out" "NOTATION ALL_OK"
-out=$(node frac.mjs "$D" 2>&1); check "problem: stacked fractions and fallback" "$out" "FRACTIONS OK errors"
-out=$(node key.mjs "$R" 2>&1); check "studio: answer key explains varied numbers" "$out" "KEY OK errors"
-out=$(node notes.mjs "$R" 2>&1); check "review: study notes name the actual problem" "$out" "NOTES OK errors"
+out=$(node frac.mjs "$D" 2>&1); check "problem: stacked fractions and fallback" "$out" "FRACTIONS OK errors \[\]"
+out=$(node key.mjs "$R" 2>&1); check "studio: answer key explains varied numbers" "$out" "KEY OK errors \[\]"
+out=$(node notes.mjs "$R" 2>&1); check "review: study notes name the actual problem" "$out" "NOTES OK errors \[\]"
 out=$(timeout 150 node sample.mjs "$D" 2>&1); check "artifact: hand-in grades through the viewer sample capability" "$out" "SAMPLE ALL_OK errors \[\]"
 out=$(timeout 150 node workpdf.mjs "$D" 2>&1); check "save work: one PDF that reopens, saved through downloads on claude.ai" "$out" "WORKPDF ALL_OK errors \[\]"
 out=$(timeout 240 node checkers.mjs "$D" 2>&1); check "any AI: Grok, ChatGPT, Gemini and compatible graders; PDF and prompt carry the checker brief" "$out" "CHECKERS ALL_OK errors \[\]"
@@ -56,6 +56,7 @@ N="$H/neon"
 out=$(cd "$N" && timeout 200 node test-swipe.mjs 2>&1)
 if grep -E '\(want 1 / 3\): ' <<<"$out" | grep -v 'menuWasOpen=false' | grep -qv ': 1 / 3$'; then echo "FAIL neon: pinch, scroll drift, overlays and open menus do not turn"; grep -E 'want 1 / 3' <<<"$out" | grep -v ': 1 / 3$' | sed 's/^/    /'; fail=1; else check "neon: pinch, scroll drift, overlays and open menus do not turn" "$out" 'errors: \[\]'; fi
 out=$(cd "$N" && timeout 200 node test-problem-text.mjs 2>&1)
+check "neon: printed problem text raises no page errors" "$out" 'errors: \[\]'
 if grep -q OVERFLOW <<<"$out"; then echo "FAIL neon: no printed line overflows (CJK, arrows, Greek, unspaced)"; grep OVERFLOW <<<"$out" | sed 's/^/    /'; fail=1; else echo "PASS neon: no printed line overflows (CJK, arrows, Greek, unspaced)"; fi
 check "neon: a_1000, 2^10000, v_init stay as typed" "$out" 'out: Let v_init = 0, v_next = 5, x_in = 3, a_index = 2, f_min = 1\.'
 check "neon: a_1, a_10, a_n still lift" "$out" 'out: Find a₁, a₁₀, aₙ, xᵢ, vₓ\.'

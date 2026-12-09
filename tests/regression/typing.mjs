@@ -117,7 +117,7 @@ await page.mouse.click(box.x + 60, box.y + 320);
 await page.keyboard.type(String.raw`\sum_{i=1}^{n} i + \frac{1}{2} + \mathbb{R}^n + x_{1} -> e^{-x} head_ptr `);
 r.latex = { typed: await page.locator("textarea.pen-type").inputValue() };
 await page.keyboard.type(String.raw`\beta `);
-await page.keyboard.press("Control+z");
+await page.keyboard.press("ControlOrMeta+z");
 r.latex.undone = await page.locator("textarea.pen-type").inputValue();
 await page.keyboard.press("Escape");
 
