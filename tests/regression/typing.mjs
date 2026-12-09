@@ -167,7 +167,7 @@ console.log(JSON.stringify(r, null, 1));
 const ok =
   r.editorOpen === 1 && r.typed[0] === "x → y and α + 2" && r.editorClosed && r.layout.lh === 50 &&
   r.reopened === "x → y and α + 2" && r.edited.includes("x → y and α + 2, ok") && r.edited.includes("second line") &&
-  !r.afterUndo.includes("second line") && r.afterRedo.includes("second line") && r.afterReload.length === 2 &&
+  !r.afterUndo.includes("second line") && r.afterRedo.includes("second line") && r.afterReload.length === 2 && r.afterReload.some((t) => t.includes("x → y and α + 2, ok")) && r.afterReload.includes("second line") &&
   r.afterErase.length === 1 &&
   r.symbol.texts[0] && !/null/.test(r.symbol.barText) && r.symbol.ink === 0 && r.symbol.choices.includes("∑") && r.symbol.picked.texts[0] === r.symbol.picked.want && r.symbol.picked.learned === 1 &&
   r.symbol.inkBack.texts.length === 0 && r.symbol.inkBack.ink === 1 && r.symbol.again.length === 1 &&
