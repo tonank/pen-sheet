@@ -12,6 +12,6 @@ r.forEach((x) => console.log(x));
 // Aa from the keyboard on a problem pad opens the typing box below the printed problem.
 const below = await page.evaluate(() => { const pad = document.querySelector("pen-input").pad; pad.typeBelow(); const ta = pad.el.querySelector("textarea.pen-type"); const gap = ta ? Math.round((ta.getBoundingClientRect().top - pad.canvas.getBoundingClientRect().top) / pad.scale - pad.band.height) : null; ta?.blur(); return gap; });
 console.log("typed below the problem by", below);
-console.log("FRACTIONS", r.slice(0, 4).every((x) => x.includes("stacked fractions") && x.includes("h=154")) && !r[4].includes("stacked") && r[1].includes("2 1/3") && below >= 0 ? "OK" : "FAIL", "errors", JSON.stringify(errors));
+console.log("FRACTIONS", r.slice(0, 4).every((x) => x.includes("stacked fractions") && x.includes("h=154")) && !r[4].includes("stacked") && r[1].includes("2 1/3") && Number.isFinite(below) && below >= 0 ? "OK" : "FAIL", "errors", JSON.stringify(errors));
 if (out) await page.screenshot({ path: out, fullPage: true });
 await browser.close(); srv.close();

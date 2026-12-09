@@ -117,6 +117,7 @@ await page.mouse.click(box.x + 60, box.y + 320);
 await page.keyboard.type(String.raw`\sum_{i=1}^{n} i + \frac{1}{2} + \mathbb{R}^n + x_{1} -> e^{-x} head_ptr `);
 r.latex = { typed: await page.locator("textarea.pen-type").inputValue() };
 await page.keyboard.type(String.raw`\beta `);
+r.latex.beta = await page.locator("textarea.pen-type").inputValue();
 await page.keyboard.press("ControlOrMeta+z");
 r.latex.undone = await page.locator("textarea.pen-type").inputValue();
 await page.keyboard.press("Escape");
@@ -167,14 +168,14 @@ console.log(JSON.stringify(r, null, 1));
 const ok =
   r.editorOpen === 1 && r.typed[0] === "x → y and α + 2" && r.editorClosed && r.layout.lh === 50 &&
   r.reopened === "x → y and α + 2" && r.edited.includes("x → y and α + 2, ok") && r.edited.includes("second line") &&
-  !r.afterUndo.includes("second line") && r.afterRedo.includes("second line") && r.afterReload.length === 2 && r.afterReload.some((t) => t.includes("x → y and α + 2, ok")) && r.afterReload.includes("second line") &&
+  JSON.stringify(r.afterUndo) === JSON.stringify(["x → y and α + 2, ok"]) && r.afterRedo.includes("second line") && r.afterReload.length === 2 && r.afterReload.some((t) => t.includes("x → y and α + 2, ok")) && r.afterReload.includes("second line") &&
   r.afterErase.length === 1 &&
   r.symbol.texts[0] && !/null/.test(r.symbol.barText) && r.symbol.ink === 0 && r.symbol.choices.includes("∑") && r.symbol.picked.texts[0] === r.symbol.picked.want && r.symbol.picked.learned === 1 &&
   r.symbol.inkBack.texts.length === 0 && r.symbol.inkBack.ink === 1 && r.symbol.again.length === 1 &&
   r.palette.choices.includes("→") && r.palette.value === "so →" && r.palette.stillOpen === 1 && r.palette.texts.includes("so → done") &&
   r.copy.text.includes("so → done") && /\\to/.test(r.copy.latex) &&
   r.railHasNoToggles && r.symbolPressed === "true" &&
-  r.latex.typed === "∑ᵢ₌₁ⁿ i + ½ + ℝⁿ + x₁ → e⁻ˣ head_ptr " && r.latex.undone.includes(String.raw`\beta`) &&
+  r.latex.typed === "∑ᵢ₌₁ⁿ i + ½ + ℝⁿ + x₁ → e⁻ˣ head_ptr " && r.latex.beta === r.latex.typed + "β " && r.latex.undone === r.latex.typed + String.raw`\beta ` &&
   r.copy.latex.includes(String.raw`\sum_{i=1}^{n} i + \frac{1}{2} + \mathbb{R}^{n} + x_{1} \to e^{-x} head_ptr`) &&
   r.grader.typedLine && r.read.offered === 1 && r.read.texts.includes("x² + 1 = 0") && r.read.latex === "x^{2} + 1 = 0";
 console.log("TYPING", ok ? "ALL_OK" : "FAIL", "errors", JSON.stringify(errors));
