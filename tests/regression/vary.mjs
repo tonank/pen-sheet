@@ -24,8 +24,6 @@ const read = () => page.evaluate(() => ({
 const first = await read();
 console.log("first   ", JSON.stringify(first));
 await page.screenshot({ path: fileURLToPath(new URL("vary-1.png", dir)), fullPage: true });
-// rule a != b holds over many rolls
-const rule = await page.evaluate(() => { const out = new Set(); for (let i = 0; i < 40; i++) { window.PenSheet; } return null; });
 await page.waitForTimeout(1000);
 await page.reload(); await ready();
 const reloaded = await read();
