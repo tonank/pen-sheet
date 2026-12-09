@@ -1091,7 +1091,7 @@ return true;
 // Aa from the keyboard: a typing box on the first free line under what is there.
 typeBelow() {
 if (this.readOnly || this.destroyed) return;
-const bottom = this.strokes.length ? unionOf(this.strokes)[3] : 0;
+const bottom = Math.max(this.strokes.length ? unionOf(this.strokes)[3] : 0, this.band?.height ?? 0);
 this.#openEditor([24, Math.max(bottom + LINE_GAP * 0.5, LINE_GAP + 1)]);
 }
 #growFor(stroke) {

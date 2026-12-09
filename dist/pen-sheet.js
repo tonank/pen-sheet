@@ -1192,7 +1192,7 @@ return true;
 // Aa from the keyboard: a typing box on the first free line under what is there.
 typeBelow() {
 if (this.readOnly || this.destroyed) return;
-const bottom = this.strokes.length ? unionOf(this.strokes)[3] : 0;
+const bottom = Math.max(this.strokes.length ? unionOf(this.strokes)[3] : 0, this.band?.height ?? 0);
 this.#openEditor([24, Math.max(bottom + LINE_GAP * 0.5, LINE_GAP + 1)]);
 }
 #growFor(stroke) {
@@ -3031,9 +3031,10 @@ let polled = null;
 try {
 const poll = await fetchWithin(AGENT_ASK_MS, pollUrl, { headers: endpointHeaders() });
 if (poll.status === 404 || poll.status === 410) throw new Error("Grading server lost the request");
+if (poll.status === 401 || poll.status === 403) throw httpError(`Grading server error (${poll.status})`, poll.status, true);
 polled = poll.ok ? await poll.json() : null;
 } catch (err) {
-if (/lost the request/.test(String(err?.message))) throw err;
+if (/lost the request/.test(String(err?.message)) || err?.status) throw err;
 }
 if (polled && (typeof polled.reply === "string" || polled.grades || polled.questions)) return coerceReply(polled);
 if (polled) {
@@ -5539,7 +5540,7 @@ h(
 "div",
 { class: "pen-feedback", "data-for": name, "data-verdict": g.verdict || undefined, "data-flagged": flagged.has(name) ? "true" : undefined },
 headRow,
-g.readAs ? h("p", { class: "pen-read-line" }, `${word("read")} `, rich(g.readAs, "pen-inline"), pen && tutorAvailable("auto") ? [" ", misreadButton(name)] : null) : null,
+g.readAs ? h("p", { class: "pen-read-line" }, `${word("read")} `, rich(g.readAs, "pen-inline"), pen && !graded.fromUpload && tutorAvailable("auto") ? [" ", misreadButton(name)] : null) : null,
 bodyText ? richMarkdown(bodyText, "pen-md") : null,
 g.nudge ? h("details", { class: "pen-disclosure pen-nudge" }, h("summary", {}, word("nudge")), richMarkdown(g.nudge, "pen-md")) : null,
 g.solution
@@ -5993,8 +5994,7 @@ parsed = { markdown: rawText, questions: [], summary: "" };
 }
 const normalized = normalizeGrades(parsed, targetItems.map((it) => it.q));
 const { grades, summary } = normalized;
-const markdown = normalized.markdown || parsed?.markdown || "";
-if (!Object.keys(grades).length && !markdown) throw new Error("Claude's reply was cut off");
+const markdown = coachingOf(normalized, parsed, reply);
 if (Object.keys(grades).length || retry) {
 for (const it of targetItems) {
 if (grades[it.q.id]) continue;
@@ -6027,6 +6027,15 @@ showToPass(targetItems, `It couldn't be checked: ${reason}. ${canRetry ? "Try ag
 if (canRetry) statusBox()?.prepend(h("button", { type: "button", class: "pen-sheet-btn pen-retry-btn", onclick: handIn }, word("retry")));
 return null;
 }
+}
+// The coaching text of a reply: its Markdown, or the reply itself when it is prose with no grades.
+// A structured reply with neither grades nor Markdown was cut off.
+function coachingOf(normalized, parsed, reply) {
+const markdown = normalized.markdown || parsed?.markdown || "";
+if (markdown || Object.keys(normalized.grades).length) return markdown;
+const raw = typeof reply === "string" ? reply.trim() : "";
+if (raw && !/^(```(json)?\s*)?\{\s*"/i.test(raw)) return raw;
+throw new Error("Claude's reply was cut off");
 }
 // What went wrong, in words for a student, and whether trying again can help. The technical detail stays in the console.
 function explainFailure(err) {
@@ -8345,7 +8354,7 @@ try {
 importState(await readSavedWork(file));
 menuOpen = false;
 refreshTools();
-status(h("p", { class: "pen-sheet-msg" }, `✓ Restored backup from ${file.name}`));
+tell(h("p", { class: "pen-sheet-msg" }, `✓ Restored backup from ${file.name}`));
 } catch (err) {
 status(h("p", { role: "alert" }, `Could not load backup (${String(err?.message || "invalid file").slice(0, 100)}).`));
 }
@@ -8996,7 +9005,7 @@ parsed = { markdown: rawText, questions: [], summary: "" };
 }
 const normalized = normalizeGrades(parsed, items.map((it) => it.q));
 const { grades, summary } = normalized;
-const markdown = normalized.markdown || parsed?.markdown || "";
+const markdown = coachingOf(normalized, parsed, reply);
 graded = { grades, summary, marks: {}, fromUpload: true, ...(markdown ? { markdown } : {}), ...(elapsedSeconds > 0 ? { elapsedSeconds } : {}) };
 recordAttempt(graded);
 showFeedback();

@@ -1,8 +1,8 @@
 // Regression checks for the swarm polish pass: grading states, fingers, click-to-type, Aa, LaTeX, ∑ clicks, themes, layout.
 import { setup, openQuiz, penWrite, clickHandIn, statusInfo, gradeReply, openAiBody } from "./grade-lib.mjs";
 
-const D = process.argv[2]; // only used to make the suite call explicit; grade-lib serves the repo's dist
-const { srv, browser } = await setup();
+const D = process.argv[2]; // the bundle under test; the repo's dist when not given
+const { srv, browser } = await setup(D || undefined);
 const out = {};
 const errors = [];
 const reply = (body) => (r) => r.fulfill({ status: 200, contentType: "application/json", body: openAiBody(body) });
@@ -72,6 +72,17 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
   errors.push(...log.errors);
   await page.context().close();
 }
+// 2c2. Prose that quotes a JSON example is feedback too.
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: reply("In JavaScript, `{}` creates an empty object, so your table starts empty.") });
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.jsonExampleProseShown = !/couldn't be checked/.test(st.status) && /creates an empty object/.test(await page.locator("body").innerText());
+  errors.push(...log.errors);
+  await page.context().close();
+}
 // 2d. A 429 is "busy" with Try again, even when the provider's text mentions the API key.
 {
   const { page, log } = await openQuiz(browser, srv, { chat: (r) => r.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ error: { message: "This API key has exceeded its rate limit." } }) }) });
@@ -127,6 +138,19 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
   await waitDone(page);
   const st = await statusInfo(page);
   out.endpointRefusedPlain = /grading server refused access/.test(st.status) && !/AI key/.test(st.status);
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 3c. A grading server that accepts the work but refuses the poll is named as refusing access.
+{
+  const { page, log } = await openQuiz(browser, srv, { grader: null });
+  await page.route("https://grader.example/**", (r) => /\/grade$/.test(r.request().url()) ? r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ pollUrl: "https://grader.example/poll/1" }) }) : r.fulfill({ status: 403, contentType: "application/json", body: "{}" }));
+  await page.evaluate(() => window.PenSheet.configure({ endpoint: "https://grader.example/grade" }));
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.pollRefusedPlain = /grading server refused access/.test(st.status) && (await page.locator(".pen-retry-btn").count()) === 0;
   errors.push(...log.errors);
   await page.context().close();
 }
@@ -205,13 +229,24 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
 }
 // 4f. Work graded from an uploaded file offers no Retry missed, which would read the empty page.
 {
-  const bad = { questions: [{ id: "q1", verdict: "incorrect", points: 0, feedback: "Recheck the merge step." }], summary: "" };
+  const bad = { questions: [{ id: "q1", verdict: "incorrect", points: 0, readAs: "split then merge", feedback: "Recheck the merge step." }], summary: "" };
   const { page, log } = await openQuiz(browser, srv, { chat: reply(bad) });
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
   await page.locator("input.pen-boox-file").first().setInputFiles({ name: "work.png", mimeType: "image/png", buffer: png });
   await page.waitForFunction(() => /Recheck the merge step/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
   out.uploadGraded = /Recheck the merge step/.test(await page.locator("body").innerText());
   out.uploadNoRetryMissed = out.uploadGraded && (await page.locator(".pen-retry-missed").count()) === 0;
+  out.uploadNoMisread = out.uploadGraded && /split then merge/.test(await page.locator("body").innerText()) && (await page.locator(".pen-misread").count()) === 0;
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 4g. An upload reply with no grades and no coaching is a failed check, and the page stays editable.
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: reply({ questions: [] }) });
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  await page.locator("input.pen-boox-file").first().setInputFiles({ name: "work.png", mimeType: "image/png", buffer: png });
+  await page.waitForFunction(() => /Could not grade the uploaded file/.test(document.body.innerText) || document.querySelector(".pen-score-pill"), null, { timeout: 15000 }).catch(() => {});
+  out.emptyUploadFails = /Could not grade the uploaded file/.test(await page.locator("body").innerText()) && (await page.evaluate(() => !document.querySelector("pen-input[name=q1]").pad.readOnly && !window.PenSheet.exportState().graded));
   errors.push(...log.errors);
   await page.context().close();
 }
@@ -332,7 +367,7 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
 const ok =
   out.reviewKeptAfterSave && out.saveNoteShown === 1 && out.truncatedFails && out.truncatedEditable && out.keyRefusedPlain &&
   out.cutInFirstFails && out.cutInFirstEditable && out.endpointRefusedPlain && out.retryOffersSkipped && out.retryReopensSkipped &&
-  out.upperFenceCutFails && out.proseRetryKeepsUnresolved && out.teacherVerdictClearsUnchecked && out.uploadNoRetryMissed &&
+  out.upperFenceCutFails && out.jsonExampleProseShown && out.pollRefusedPlain && out.uploadNoMisread && out.emptyUploadFails && out.proseRetryKeepsUnresolved && out.teacherVerdictClearsUnchecked && out.uploadNoRetryMissed &&
   out.braceProseShown && out.rateLimitBusy && out.unauthorizedQuotaRefused && out.unauthorizedWordingIgnored && out.retryKeepsCoaching && out.staleDotIgnored && out.hiddenDotIgnored && out.typingPenRemembered &&
   out.skippedSaysNotChecked && out.blankCounted && out.hoverNotRemembered && out.contactRemembered && out.twoFingersNoInk &&
   out.clickThenTypeOk && out.aaKeepsTyping && out.sigmaClickStaysDot.ok && out.phoneTitleWidth > 200 && out.paneLabelWidth > 40 &&
@@ -341,4 +376,3 @@ console.log(JSON.stringify(out));
 console.log(ok ? "POLISH ALL_OK" : "POLISH FAIL", "errors", JSON.stringify(errors));
 await browser.close();
 srv.close();
-void D;

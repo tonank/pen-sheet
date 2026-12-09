@@ -35,5 +35,7 @@ await fresh.locator('input[type=file][accept*="pdf"]').first().setInputFiles(her
 await fresh.waitForTimeout(600);
 const verdicts = await fresh.evaluate(() => [...new Set([...document.querySelectorAll("[data-verdict]")].map((e) => e.dataset.verdict))].sort());
 console.log("reopened verdicts:", JSON.stringify(verdicts), "name:", dl.suggestedFilename());
-console.log("GRADED", verdicts.join() === "correct,partial" ? "OK" : "FAIL", "errors", JSON.stringify(errors));
+const hubKept = await fresh.evaluate(() => Boolean(document.querySelector(".pen-score-pill")) && /Restored backup/.test(document.body.innerText));
+console.log("review kept after restore:", hubKept);
+console.log("GRADED", verdicts.join() === "correct,partial" && hubKept ? "OK" : "FAIL", "errors", JSON.stringify(errors));
 await browser.close(); srv.close();

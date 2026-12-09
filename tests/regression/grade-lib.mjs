@@ -4,11 +4,12 @@ import { chromium } from "playwright-core";
 import { serve } from "./serve.mjs";
 export const VIEWPORTS = { desktop: { width: 1366, height: 768 }, tablet: { width: 992, height: 1323 } };
 
-export async function setup() {
+// `bundle` picks the pen-sheet.js under test; the repo's dist is the default.
+export async function setup(bundle = `${REPO}/dist/pen-sheet.js`) {
   const srv = await serve({
     "/examples/algorithms-midterm.html": `${REPO}/examples/algorithms-midterm.html`,
     "/examples/calculus-physics.html": `${REPO}/examples/calculus-physics.html`,
-    "/dist/pen-sheet.js": `${REPO}/dist/pen-sheet.js`,
+    "/dist/pen-sheet.js": bundle,
   });
   const browser = await chromium.launch({ executablePath: CHROME });
   return { srv, browser };

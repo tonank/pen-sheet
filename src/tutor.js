@@ -258,9 +258,10 @@ let polled = null;
 try {
 const poll = await fetchWithin(AGENT_ASK_MS, pollUrl, { headers: endpointHeaders() });
 if (poll.status === 404 || poll.status === 410) throw new Error("Grading server lost the request");
+if (poll.status === 401 || poll.status === 403) throw httpError(`Grading server error (${poll.status})`, poll.status, true);
 polled = poll.ok ? await poll.json() : null;
 } catch (err) {
-if (/lost the request/.test(String(err?.message))) throw err;
+if (/lost the request/.test(String(err?.message)) || err?.status) throw err;
 }
 if (polled && (typeof polled.reply === "string" || polled.grades || polled.questions)) return coerceReply(polled);
 if (polled) {
