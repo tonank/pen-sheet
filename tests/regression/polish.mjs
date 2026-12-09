@@ -72,6 +72,17 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
   errors.push(...log.errors);
   await page.context().close();
 }
+// 2e. A 401 is a refused key even when the provider's text mentions a quota.
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: (r) => r.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { message: "API key quota exceeded." } }) }) });
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.unauthorizedQuotaRefused = /key set up on this page was refused/.test(st.status) && (await page.locator(".pen-retry-btn").count()) === 0;
+  errors.push(...log.errors);
+  await page.context().close();
+}
 // 3. A refused key says so in plain words, with no Try again.
 {
   const { page, log } = await openQuiz(browser, srv, { chat: (r) => r.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { message: "Incorrect API key provided: sk-test." } }) }) });
@@ -252,7 +263,7 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
 const ok =
   out.reviewKeptAfterSave && out.saveNoteShown === 1 && out.truncatedFails && out.truncatedEditable && out.keyRefusedPlain &&
   out.cutInFirstFails && out.cutInFirstEditable && out.endpointRefusedPlain && out.retryOffersSkipped && out.retryReopensSkipped &&
-  out.braceProseShown && out.rateLimitBusy && out.retryKeepsCoaching && out.staleDotIgnored && out.hiddenDotIgnored && out.typingPenRemembered &&
+  out.braceProseShown && out.rateLimitBusy && out.unauthorizedQuotaRefused && out.retryKeepsCoaching && out.staleDotIgnored && out.hiddenDotIgnored && out.typingPenRemembered &&
   out.skippedSaysNotChecked && out.blankCounted && out.hoverNotRemembered && out.contactRemembered && out.twoFingersNoInk &&
   out.clickThenTypeOk && out.aaKeepsTyping && out.sigmaClickStaysDot.ok && out.phoneTitleWidth > 200 && out.paneLabelWidth > 40 &&
   out.booxPaneLabelWidth > 40 && /pen-task-back/.test(out.paneFocus) && out.darkClearsEink === "true,false";

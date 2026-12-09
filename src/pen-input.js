@@ -1202,9 +1202,14 @@ function explainFailure(err) {
 const msg = String(err?.message ?? err ?? "");
 if (/published without|not available for this Claude account/.test(msg)) return { reason: msg, retry: false };
 if (/not allowed to use Claude|sign in to Claude|usage limit for this account|can.t read PDF/.test(msg)) return { reason: msg, retry: true };
-if (/\b429\b|quota|rate.?limit|too many/i.test(msg)) return { reason: "the AI is busy or has reached its usage limit", retry: true };
+// The HTTP status decides first; the provider's wording only when there is no status.
+const busy = { reason: "the AI is busy or has reached its usage limit", retry: true };
+const keyRefused = { reason: "the AI key set up on this page was refused, so whoever set it up needs to check it", retry: false };
 if (/Grading server error \((401|403)\)/.test(msg)) return { reason: "the grading server refused access, so whoever set it up needs to check it", retry: false };
-if (/\b(401|403)\b|api key|unauthori[sz]ed|permission/i.test(msg)) return { reason: "the AI key set up on this page was refused, so whoever set it up needs to check it", retry: false };
+if (/\b429\b/.test(msg)) return busy;
+if (/\b(401|403)\b/.test(msg)) return keyRefused;
+if (/quota|rate.?limit|too many/i.test(msg)) return busy;
+if (/api key|unauthori[sz]ed|permission/i.test(msg)) return keyRefused;
 if (/abort|time.?out|timed out/i.test(msg)) return { reason: "the AI took too long to answer", retry: true };
 if (/failed to fetch|network|offline|load failed|could not be reached/i.test(msg)) return { reason: "the AI couldn't be reached. Check the internet connection", retry: true };
 if (/cut off|json|parse/i.test(msg)) return { reason: "the AI's answer came back incomplete", retry: true };
