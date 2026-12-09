@@ -3,9 +3,10 @@
 <body>
   <pen-input name="q1" label="Q1"></pen-input>
   <script type="module">
-    import PenSheet, { PenInput, InkPad, tools } from "/dist/pen-sheet.esm.js";
+    import PenSheet, { PenSheet as NamedPenSheet, PenInput, InkPad, tools } from "/dist/pen-sheet.esm.js";
     window.esmResult = {
       defaultIsGlobal: PenSheet === window.PenSheet && typeof PenSheet.exportState === "function",
+      namedPenSheet: NamedPenSheet === PenSheet,
       penInputAlias: PenInput === PenSheet,
       inkPad: typeof InkPad === "function" && InkPad === PenSheet.InkPad,
       tools: !!tools && tools === PenSheet.tools,

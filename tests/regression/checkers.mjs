@@ -74,7 +74,7 @@ const json = (body, status = 200) => (route) => route.fulfill({ status, contentT
   const gemReply = JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.parse(reply).choices[0].message.content }] } }] });
   const { page, context, calls } = await open({ provider: "gemini", apiKey: "g-test" }, { "https://generativelanguage.googleapis.com/**": json(gemReply) });
   await handIn(page);
-  results.gemini = { urls: calls.map((c) => new URL(c.url).pathname), verdicts: await page.locator("[data-verdict]").count() };
+  results.gemini = { urls: calls.map((c) => new URL(c.url).pathname), keyed: calls.length > 0 && calls.every((c) => new URL(c.url).searchParams.get("key") === "g-test"), verdicts: await page.locator("[data-verdict]").count() };
   await context.close();
 }
 // 4. Any OpenAI-compatible service at its own address, no key for a local server.
@@ -153,7 +153,7 @@ const r = results;
 const ok =
   r.grok.models.length && r.grok.models.every((m) => m === "grok-4.7") && r.grok.maxTokens && r.grok.auth === "Bearer xk-test" && r.grok.verdicts >= 2 && r.grok.says &&
   r.openai.models.every((m) => m === "gpt-5") && r.openai.models.length && r.openai.param && r.openai.verdicts >= 2 &&
-  r.gemini.urls.some((u) => u.endsWith("/models/gemini-flash-latest:generateContent")) && r.gemini.verdicts >= 2 &&
+  r.gemini.urls.some((u) => u.endsWith("/models/gemini-flash-latest:generateContent")) && r.gemini.verdicts >= 2 && r.gemini.keyed &&
   r.compatible.urls.every((u) => u === "https://openrouter.ai/api/v1/chat/completions") && r.compatible.models.every((m) => m === "meta/llama-vision") && r.compatible.auth === null && r.compatible.maxTokens && r.compatible.verdicts >= 2 &&
   r.noGrader.cardVisible && r.noGrader.msgNamesGrok && Object.values(r.noGrader.prompt).every(Boolean) && Object.entries(r.noGrader.pdf).every(([k, v]) => (k === "rows" ? v > 5 : v)) && r.noGrader.reopened &&
   r.setup.opened && r.setup.options.some((o) => /Grok/.test(o)) && r.setup.options.some((o) => /OpenAI-compatible/.test(o)) && r.setup.baseVisible && r.setup.keyHref === "https://console.x.ai" && /picked automatically/.test(r.setup.modelHint) &&
