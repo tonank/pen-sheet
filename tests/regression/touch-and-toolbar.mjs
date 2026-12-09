@@ -151,6 +151,27 @@ const touchRes = await page.evaluate(() => {
   return { afterNormal, afterWedged, wedgedPts, afterPalm, afterPalmThenPen, afterFinger, editorOpened, afterRecovery, blurCommitted, symTouchPicks, popDismissedByTouch, iframeCssOk };
 });
 
+// 1j. Palm rejection on its own: past the pen grace period, with Finger draws on, a finger draws and a palm does not.
+await page.waitForTimeout(3200);
+const palmAlone = await page.evaluate(() => {
+  const pad = document.querySelector("pen-input[name=q1]").pad;
+  const c = pad.canvas;
+  const r = c.getBoundingClientRect();
+  const touch = (id, x, y, rad) => new Touch({ identifier: id, target: c, clientX: r.left + x, clientY: r.top + y, radiusX: rad, radiusY: rad, force: 0 });
+  const swipe = (id, rad, y) => {
+    const a = touch(id, 60, y, rad), b = touch(id, 200, y + 5, rad);
+    c.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, cancelable: true, touches: [a], targetTouches: [a], changedTouches: [a] }));
+    c.dispatchEvent(new TouchEvent("touchmove", { bubbles: true, cancelable: true, touches: [b], targetTouches: [b], changedTouches: [b] }));
+    c.dispatchEvent(new TouchEvent("touchend", { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [b] }));
+  };
+  const fingers = window.PenSheet.tools.fingers;
+  window.PenSheet.tools.fingers = "draw";
+  const b1 = pad.strokes.length; swipe(20, 8, 300); const finger = pad.strokes.length - b1;
+  const b2 = pad.strokes.length; swipe(21, 25, 330); const palm = pad.strokes.length - b2;
+  window.PenSheet.tools.fingers = fingers;
+  return { finger, palm };
+});
+
 // 2. Test horizontal top toolbar in Normal View (Boox 902x977)
 const normalLayout = await page.evaluate(() => {
   const tb = document.querySelector("pen-toolbar");
@@ -211,6 +232,7 @@ const ok =
   touchRes.afterWedged === 1 &&
   touchRes.wedgedPts >= 3 &&
   touchRes.afterPalm === 0 &&
+  palmAlone.finger === 1 && palmAlone.palm === 0 &&
   touchRes.afterPalmThenPen === 1 &&
   touchRes.afterFinger === 0 &&
   touchRes.editorOpened === true &&
@@ -229,7 +251,7 @@ const ok =
   undocked.connected && undocked.horizontal &&
   errors.length === 0;
 
-console.log(JSON.stringify({ touchRes, normalLayout, paneLayout, popRect, undocked, errors }, null, 2));
+console.log(JSON.stringify({ touchRes, palmAlone, normalLayout, paneLayout, popRect, undocked, errors }, null, 2));
 console.log("TOUCH_AND_TOOLBAR_OK", ok);
 await browser.close();
 srv.close();

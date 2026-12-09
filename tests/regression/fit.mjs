@@ -24,7 +24,7 @@ for (const [name, w, h] of sizes) {
         const line = parseFloat(getComputedStyle(document.querySelector(".pen-task-pane .inkpad:not(.pen-focus-hidden *)") ?? document.body).getPropertyValue("--line")) || 0;
         return { scrollMax: Math.round(document.scrollingElement.scrollHeight - innerHeight), gapBelowBar: Math.round(innerHeight - low), atFloor: padH <= Math.max(floor, Math.ceil(vis.pad.height * vis.pad.scale)) + 3, line: Math.round(line) };
       });
-      results.push({ size: name, file, q, prompt: hidden ? "hidden" : "shown", ...m, ok: (m.atFloor || (m.scrollMax <= 1 && m.gapBelowBar >= 0 && m.gapBelowBar <= m.line + 40)) });
+      results.push({ size: name, file, q, prompt: hidden ? "hidden" : "shown", ...m, ok: m.gapBelowBar <= m.line + 40 && (m.atFloor || (m.scrollMax <= 1 && m.gapBelowBar >= 0)) });
     }
   }
   await page.close();
@@ -50,7 +50,7 @@ for (const [from, to] of [[[1000, 800], [390, 760]], [[824, 1100], [1100, 824]],
     const head = pad?.closest("section")?.querySelector("h2");
     return { scrollMax: Math.round(document.scrollingElement.scrollHeight - innerHeight), gapBelowBar: Math.round(innerHeight - low), atFloor: padH <= Math.max(floor, Math.ceil(vis.pad.height * vis.pad.scale)) + 3, headBelowTopbar: head ? Math.round(head.getBoundingClientRect().top - top) : null, line: Math.round(parseFloat(getComputedStyle(pad.pad.el).getPropertyValue("--line")) || 0) };
   });
-  results.push({ size: `resize ${from.join("x")} to ${to.join("x")}`, ...m, ok: (m.atFloor || (m.scrollMax <= 1 && m.gapBelowBar >= 0 && m.gapBelowBar <= m.line + 40)) && (m.headBelowTopbar === null || m.headBelowTopbar >= 0) });
+  results.push({ size: `resize ${from.join("x")} to ${to.join("x")}`, ...m, ok: m.gapBelowBar <= m.line + 40 && (m.atFloor || (m.scrollMax <= 1 && m.gapBelowBar >= 0)) && (m.headBelowTopbar === null || m.headBelowTopbar >= 0) });
   await page.close();
 }
 for (const r of results) console.log(JSON.stringify(r));
