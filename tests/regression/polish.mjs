@@ -83,6 +83,38 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
   errors.push(...log.errors);
   await page.context().close();
 }
+// 2c3. A reply with only a summary is feedback; an empty object is a cut-off reply.
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: reply({ questions: [], summary: "Your trace is right. Explain the eviction next." }) });
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.summaryOnlyShown = !/couldn't be checked/.test(st.status) && /Explain the eviction next/.test(await page.locator("body").innerText());
+  errors.push(...log.errors);
+  await page.context().close();
+}
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: reply("{}") });
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.emptyObjectFails = /incomplete/.test(st.status) && (await page.locator(".pen-retry-btn").count()) === 1;
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 2e3. Another HTTP error is named by its status, whatever its wording, and is not offered again.
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: (r) => r.fulfill({ status: 413, contentType: "application/json", body: JSON.stringify({ error: { message: "Request exceeds your quota for payload size." } }) }) });
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.otherStatusNamed = /turned the request down \(error 413\)/.test(st.status) && (await page.locator(".pen-retry-btn").count()) === 0;
+  errors.push(...log.errors);
+  await page.context().close();
+}
 // 2d. A 429 is "busy" with Try again, even when the provider's text mentions the API key.
 {
   const { page, log } = await openQuiz(browser, srv, { chat: (r) => r.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ error: { message: "This API key has exceeded its rate limit." } }) }) });
@@ -154,6 +186,19 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
   errors.push(...log.errors);
   await page.context().close();
 }
+// 3d. A grading server that rate-limits its poll is busy, with Try again.
+{
+  const { page, log } = await openQuiz(browser, srv, { grader: null });
+  await page.route("https://grader.example/**", (r) => /\/grade$/.test(r.request().url()) ? r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ pollUrl: "https://grader.example/poll/1" }) }) : r.fulfill({ status: 429, contentType: "application/json", body: "{}" }));
+  await page.evaluate(() => window.PenSheet.configure({ endpoint: "https://grader.example/grade" }));
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.pollBusy = /busy/.test(st.status) && (await page.locator(".pen-retry-btn").count()) === 1;
+  errors.push(...log.errors);
+  await page.context().close();
+}
 // 4. A question the AI skipped says "Not checked"; an unanswered one counts as blank and keeps the full total.
 {
   const qs = gradeReply().questions;
@@ -164,6 +209,11 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
   await waitDone(page);
   const st = await statusInfo(page);
   out.skippedSaysNotChecked = await page.evaluate(() => /Not checked/.test(document.querySelector('.pen-feedback[data-for="q2"]')?.innerText ?? ""));
+  const gradedPdf = page.waitForEvent("download");
+  await page.getByRole("button", { name: /Save graded work/ }).first().click();
+  const pdfPath = await (await gradedPdf).path();
+  const pdfText = pdfPath ? (await import("node:fs")).readFileSync(pdfPath).toString("latin1") : "";
+  out.pdfSaysNotChecked = /Not checked/.test(pdfText.slice(0, pdfText.indexOf("/Type /EmbeddedFile"))); // the visible pages, not the saved work inside
   out.blankCounted = st.verdicts.includes("q3:blank") && st.verdicts.includes("q1:correct") && /4 \/ 7 pts/.test(st.status); // q2 is unchecked, q3 blank counts
   // Retry missed sends the skipped answer again and keeps the correct one locked.
   const retryBtn = page.locator(".pen-retry-missed");
@@ -367,7 +417,7 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
 const ok =
   out.reviewKeptAfterSave && out.saveNoteShown === 1 && out.truncatedFails && out.truncatedEditable && out.keyRefusedPlain &&
   out.cutInFirstFails && out.cutInFirstEditable && out.endpointRefusedPlain && out.retryOffersSkipped && out.retryReopensSkipped &&
-  out.upperFenceCutFails && out.jsonExampleProseShown && out.pollRefusedPlain && out.uploadNoMisread && out.emptyUploadFails && out.proseRetryKeepsUnresolved && out.teacherVerdictClearsUnchecked && out.uploadNoRetryMissed &&
+  out.upperFenceCutFails && out.summaryOnlyShown && out.emptyObjectFails && out.otherStatusNamed && out.pollBusy && out.pdfSaysNotChecked && out.jsonExampleProseShown && out.pollRefusedPlain && out.uploadNoMisread && out.emptyUploadFails && out.proseRetryKeepsUnresolved && out.teacherVerdictClearsUnchecked && out.uploadNoRetryMissed &&
   out.braceProseShown && out.rateLimitBusy && out.unauthorizedQuotaRefused && out.unauthorizedWordingIgnored && out.retryKeepsCoaching && out.staleDotIgnored && out.hiddenDotIgnored && out.typingPenRemembered &&
   out.skippedSaysNotChecked && out.blankCounted && out.hoverNotRemembered && out.contactRemembered && out.twoFingersNoInk &&
   out.clickThenTypeOk && out.aaKeepsTyping && out.sigmaClickStaysDot.ok && out.phoneTitleWidth > 200 && out.paneLabelWidth > 40 &&

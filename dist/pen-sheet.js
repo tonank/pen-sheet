@@ -3031,7 +3031,7 @@ let polled = null;
 try {
 const poll = await fetchWithin(AGENT_ASK_MS, pollUrl, { headers: endpointHeaders() });
 if (poll.status === 404 || poll.status === 410) throw new Error("Grading server lost the request");
-if (poll.status === 401 || poll.status === 403) throw httpError(`Grading server error (${poll.status})`, poll.status, true);
+if (poll.status === 401 || poll.status === 403 || poll.status === 429) throw httpError(`Grading server error (${poll.status})`, poll.status, true);
 polled = poll.ok ? await poll.json() : null;
 } catch (err) {
 if (/lost the request/.test(String(err?.message)) || err?.status) throw err;
@@ -6029,12 +6029,12 @@ return null;
 }
 }
 // The coaching text of a reply: its Markdown, or the reply itself when it is prose with no grades.
-// A structured reply with neither grades nor Markdown was cut off.
+// A structured reply with no grades, Markdown or summary (an empty object too) was cut off.
 function coachingOf(normalized, parsed, reply) {
 const markdown = normalized.markdown || parsed?.markdown || "";
-if (markdown || Object.keys(normalized.grades).length) return markdown;
+if (markdown || normalized.summary || Object.keys(normalized.grades).length) return markdown;
 const raw = typeof reply === "string" ? reply.trim() : "";
-if (raw && !/^(```(json)?\s*)?\{\s*"/i.test(raw)) return raw;
+if (raw && !/^(```(json)?\s*)?\{\s*("|\})/i.test(raw)) return raw;
 throw new Error("Claude's reply was cut off");
 }
 // What went wrong, in words for a student, and whether trying again can help. The technical detail stays in the console.
@@ -6047,6 +6047,7 @@ const status = Number(err?.status) || 0;
 if (status === 401 || status === 403) return err.server ? { reason: "the grading server refused access, so whoever set it up needs to check it", retry: false } : keyRefused;
 if (status === 429) return busy;
 if (status >= 500) return { reason: "the AI service had a problem on its side", retry: true };
+if (status) return { reason: `the AI service turned the request down (error ${status})`, retry: status === 408 };
 if (/published without|not available for this Claude account/.test(msg)) return { reason: msg, retry: false };
 if (/not allowed to use Claude|sign in to Claude|usage limit for this account|can.t read PDF/.test(msg)) return { reason: msg, retry: true };
 if (/quota|rate.?limit|too many/i.test(msg)) return busy;
@@ -6399,7 +6400,7 @@ figureSvg: el.figureSource || problemOf(el, Number(el.getAttribute("height")) ||
 existingPng: ink?.png ?? null,
 inkBox: ink?.box ?? null,
 paperWidth: el.pad?.paperWidth || 1000,
-note: grade?.verdict ? `${word(grade.verdict)}${grade.comment ? ` — ${grade.comment}` : ""}`.slice(0, 400) : "",
+note: grade?.verdict ? `${word(grade.verdict)}${grade.comment ? ` — ${grade.comment}` : ""}`.slice(0, 400) : grade?.unchecked ? String(grade.feedback || word("notChecked")).slice(0, 400) : "",
 };
 });
 }
