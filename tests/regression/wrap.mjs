@@ -1,7 +1,8 @@
+import { fileURLToPath } from "node:url";
 import { CHROME } from "./env.mjs";
 import { chromium } from "playwright-core";
 import { serve } from "./serve.mjs";
-const srv = await serve({ "/": new URL("wrap.html", import.meta.url).pathname.slice(1), "/pen-sheet.js": process.argv[2] });
+const srv = await serve({ "/": fileURLToPath(new URL("wrap.html", import.meta.url)), "/pen-sheet.js": process.argv[2] });
 const browser = await chromium.launch({ executablePath: CHROME });
 const page = await browser.newPage();
 await page.goto(srv.base + "/"); await page.waitForFunction(() => [...document.querySelectorAll("pen-input")].every((p) => p.pad?.band));

@@ -1,9 +1,10 @@
+import { fileURLToPath } from "node:url";
 import { CHROME } from "./env.mjs";
 import { chromium } from "playwright-core";
 import { serve } from "./serve.mjs";
 const bundle = process.argv[2];
 const dir = new URL(".", import.meta.url);
-const html = new URL("review.html", dir).pathname.slice(1);
+const html = fileURLToPath(new URL("review.html", dir));
 const srv = await serve({ "/": html, "/other.html": html, "/pen-sheet.js": bundle });
 const browser = await chromium.launch({ executablePath: CHROME });
 const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });

@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { CHROME } from "./env.mjs";
 // On a stylus tablet only the stylus writes and fingers scroll, from the first touch of the next visit,
 // and also when Blink falls back to Touch Events with Android's finger force.
@@ -6,7 +7,7 @@ import { serve } from "./serve.mjs";
 
 const bundle = process.argv[2];
 const dir = new URL(".", import.meta.url);
-const f = (n) => new URL(n, dir).pathname.slice(1);
+const f = (n) => fileURLToPath(new URL(n, dir));
 const srv = await serve({ "/pane.html": f("pane.html"), "/pen-sheet.js": bundle });
 const browser = await chromium.launch({ executablePath: CHROME });
 const errors = [];

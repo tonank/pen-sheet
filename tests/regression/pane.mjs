@@ -1,9 +1,10 @@
+import { fileURLToPath } from "node:url";
 import { CHROME } from "./env.mjs";
 import { chromium } from "playwright-core";
 import { serve } from "./serve.mjs";
 const bundle = process.argv[2];
 const dir = new URL(".", import.meta.url);
-const srv = await serve({ "/": new URL("pane.html", dir).pathname.slice(1), "/pen-sheet.js": bundle, "/other.html": new URL("pane.html", dir).pathname.slice(1) });
+const srv = await serve({ "/": fileURLToPath(new URL("pane.html", dir)), "/pen-sheet.js": bundle, "/other.html": fileURLToPath(new URL("pane.html", dir)) });
 const browser = await chromium.launch({ executablePath: CHROME });
 const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
 const errors = []; page.on("pageerror", (e) => errors.push(e.message));

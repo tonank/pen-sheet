@@ -5,6 +5,8 @@ R="$(cd "$H/../.." && pwd)"
 D=$R/dist/pen-sheet.js
 cd "$H"
 fail=0
+# macOS ships no `timeout`; there the checks run without a time limit.
+command -v timeout >/dev/null || timeout() { shift; "$@"; }
 check() { local name="$1" out="$2" pattern="$3"; if grep -qE "$pattern" <<<"$out"; then echo "PASS $name"; else echo "FAIL $name"; echo "$out" | tail -8 | sed 's/^/    /'; fail=1; fi; }
 node --check "$D" || fail=1
 node "$R/scripts/build.mjs" --check && echo "PASS build: dist/pen-sheet.js and skills/pen-sheet/SKILL.md match src/ and SKILL.md" || { echo "FAIL build: generated files are stale (run bun run build)"; fail=1; }

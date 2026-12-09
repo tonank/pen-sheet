@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { CHROME } from "./env.mjs";
 import { chromium } from "playwright-core";
 import { serve } from "./serve.mjs";
@@ -8,7 +9,7 @@ const cases = [
 ];
 const html = `<!doctype html><html><head><meta charset="utf-8"><title>N</title></head><body>${cases.map(([src], i) => `<pen-input name="n${i}" ${i === 8 ? 'vary="a=3..3" ' : ""}problem="${src.replace(/"/g, "&quot;")}"></pen-input>`).join("")}<script src="/pen-sheet.js"></script></body></html>`;
 const file = new URL("notation.html", import.meta.url); writeFileSync(file, html);
-const srv = await serve({ "/": file.pathname.slice(1), "/pen-sheet.js": process.argv[2] });
+const srv = await serve({ "/": fileURLToPath(file), "/pen-sheet.js": process.argv[2] });
 const browser = await chromium.launch({ executablePath: CHROME });
 const page = await browser.newPage(); await page.goto(srv.base + "/");
 await page.waitForFunction(() => [...document.querySelectorAll("pen-input")].every((p) => p.pad?.band));

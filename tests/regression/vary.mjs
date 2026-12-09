@@ -1,9 +1,10 @@
+import { fileURLToPath } from "node:url";
 import { CHROME } from "./env.mjs";
 import { chromium } from "playwright-core";
 import { serve } from "./serve.mjs";
 const bundle = process.argv[2];
 const dir = new URL(".", import.meta.url);
-const srv = await serve({ "/": new URL("vary.html", dir).pathname.slice(1), "/pen-sheet.js": bundle });
+const srv = await serve({ "/": fileURLToPath(new URL("vary.html", dir)), "/pen-sheet.js": bundle });
 const browser = await chromium.launch({ executablePath: CHROME });
 const page = await browser.newPage({ viewport: { width: 1000, height: 1800 } });
 const errors = []; page.on("pageerror", (e) => errors.push(e.message)); page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -22,7 +23,7 @@ const read = () => page.evaluate(() => ({
 }));
 const first = await read();
 console.log("first   ", JSON.stringify(first));
-await page.screenshot({ path: new URL("vary-1.png", dir).pathname.slice(1), fullPage: true });
+await page.screenshot({ path: fileURLToPath(new URL("vary-1.png", dir)), fullPage: true });
 // rule a != b holds over many rolls
 const rule = await page.evaluate(() => { const out = new Set(); for (let i = 0; i < 40; i++) { window.PenSheet; } return null; });
 await page.waitForTimeout(1000);

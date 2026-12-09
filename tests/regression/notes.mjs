@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { CHROME } from "./env.mjs";
 import { chromium } from "playwright-core";
 import { serve } from "./serve.mjs";
@@ -5,7 +6,7 @@ const repo = process.argv[2];
 const srv = await serve({
   "/examples/fresh-practice.html": `${repo}/examples/fresh-practice.html`,
   "/dist/pen-sheet.js": `${repo}/dist/pen-sheet.js`,
-  "/vary.html": new URL("notes-vary.html", import.meta.url).pathname.slice(1),
+  "/vary.html": fileURLToPath(new URL("notes-vary.html", import.meta.url)),
   "/pen-sheet.js": `${repo}/dist/pen-sheet.js`,
 });
 const browser = await chromium.launch({ executablePath: CHROME });

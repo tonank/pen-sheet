@@ -20,7 +20,7 @@ const check = await page.evaluate(() => {
     const [fa, fb, fc, fd] = at("q5", "problem").match(/[0-9]+/g).map(Number);
     const [sn, sd] = at("q5", "solution").split("/").map(Number);
     const g = (x, y) => (y ? g(y, x % y) : x);
-    const fracOk = sn * fb * fd === (fa * fd + fc * fb) * sd && g(sn, sd) === 1 && g(fa, fb) === 1 && g(fc, fd) === 1;
+    const fracOk = fb !== fd && sn * fb * fd === (fa * fd + fc * fb) * sd && g(sn, sd) === 1 && g(fa, fb) === 1 && g(fc, fd) === 1;
     rows.push({ sub: a2 % 10 < b2 % 10, mul: a3 % 10 !== 0 && b3 % 10 !== 0, div: n4 % d4 === 0, change: /^€\d+ /.test(sol5) && !sol5.startsWith("€-") && !sol5.startsWith("€0 "), braces: !/[{}]/.test(document.body.innerText), frac: fracOk });
   }
   const all = (k) => rows.every((r) => r[k]);

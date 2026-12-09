@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { CHROME } from "./env.mjs";
 import { chromium } from "playwright-core";
 import { serve } from "./serve.mjs";
@@ -5,7 +6,7 @@ import { serve } from "./serve.mjs";
 const bundle = process.argv[2];
 const shotDir = process.argv[3];
 const dir = new URL(".", import.meta.url);
-const f = (n) => new URL(n, dir).pathname.slice(1);
+const f = (n) => fileURLToPath(new URL(n, dir));
 const srv = await serve({ "/pane.html": f("pane.html"), "/pen-sheet.js": bundle });
 const browser = await chromium.launch({ executablePath: CHROME });
 const errors = [];

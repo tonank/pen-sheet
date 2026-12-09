@@ -1,9 +1,10 @@
+import { fileURLToPath } from "node:url";
 import { CHROME } from "./env.mjs";
 // Hand-in inside a claude.ai artifact viewer: the page's network to the API is blocked and Claude is reachable only via claude.use("sample").
 import { chromium } from "playwright-core";
 import { serve } from "./serve.mjs";
 const bundle = process.argv[2];
-const html = new URL("sample.html", import.meta.url).pathname.slice(1);
+const html = fileURLToPath(new URL("sample.html", import.meta.url));
 const srv = await serve({ "/": html, "/pen-sheet.js": bundle });
 const browser = await chromium.launch({ executablePath: CHROME });
 const errors = [];
