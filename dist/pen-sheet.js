@@ -711,6 +711,11 @@ this.#cancel({ pointerId, pointerType, type: "pointercancel" });
 }
 #down(e) {
 if (this.readOnly) return;
+if (dotPad) {
+dotPad.lastDot = null;
+dotPad = null;
+}
+if (e.pointerType === "pen" && e.pointerId >= 0 && penContact(e)) rememberStylus();
 // With the typing tool a tap opens the typing box, on its release so a finger can still scroll the page.
 if (tools.tool === "type" && !erases(e)) {
 if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -1205,8 +1210,9 @@ if (needed > this.height) return { from: this.height, to: needed };
 return null;
 }
 #point(e) {
-const x = (e.clientX - this.rect.left) / this.scale;
-const y = (e.clientY - this.rect.top) / this.scale;
+const rect = (this.rect ??= this.canvas.getBoundingClientRect());
+const x = (e.clientX - rect.left) / this.scale;
+const y = (e.clientY - rect.top) / this.scale;
 const pressure = e.pointerType === "pen" && e.pressure > 0 ? e.pressure : 0.5;
 return [round1(x), round1(y), round2(pressure)];
 }
