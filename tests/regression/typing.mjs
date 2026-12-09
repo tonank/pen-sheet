@@ -1,4 +1,4 @@
-import { CHROME, HERE } from "./env.mjs";
+import { CHROME, HERE, OUT } from "./env.mjs";
 // Typing mode and doodled symbols, driven as a person would: type on the paper, edit, undo, reload, erase,
 // doodle a symbol and pick another choice, draw one into the typing box, copy as text and LaTeX, and hand in.
 import { chromium } from "playwright-core";
@@ -121,6 +121,11 @@ r.latex.beta = await page.locator("textarea.pen-type").inputValue();
 await page.keyboard.press("ControlOrMeta+z");
 r.latex.undone = await page.locator("textarea.pen-type").inputValue();
 await page.keyboard.press("Escape");
+// A function name keeps its space before a braced argument: n\log{n} reads n log n.
+await page.mouse.click(box.x + 60, box.y + 420);
+await page.keyboard.type(String.raw`n\log{n} `);
+r.latex.logBraced = await page.locator("textarea.pen-type").inputValue().catch(() => null);
+await page.keyboard.press("Escape");
 
 // 8. Copy as text and as LaTeX.
 await page.locator("pen-input[name=q2] .pen-copy-in").click();
@@ -162,8 +167,8 @@ const anyway = page.getByRole("button", { name: /anyway/i });
 if (await anyway.count()) await anyway.first().click();
 await page.waitForTimeout(1500);
 r.grader = { typedLine: /Typed on the paper \(also in the image\): .*x → y and α \+ 2, ok/.test(sent) };
-await page.locator("pen-input[name=q1]").screenshot({ path: here + "typing-q1.png" });
-await page.locator("pen-input[name=q2]").screenshot({ path: here + "typing-q2.png" });
+await page.locator("pen-input[name=q1]").screenshot({ path: `${OUT}/typing-q1.png` });
+await page.locator("pen-input[name=q2]").screenshot({ path: `${OUT}/typing-q2.png` });
 console.log(JSON.stringify(r, null, 1));
 const ok =
   r.editorOpen === 1 && r.typed[0] === "x → y and α + 2" && r.editorClosed && r.layout.lh === 50 &&
@@ -175,7 +180,7 @@ const ok =
   r.palette.choices.includes("→") && r.palette.value === "so →" && r.palette.stillOpen === 1 && r.palette.texts.includes("so → done") &&
   r.copy.text.includes("so → done") && /\\to/.test(r.copy.latex) &&
   r.railHasNoToggles && r.symbolPressed === "true" &&
-  r.latex.typed === "∑ᵢ₌₁ⁿ i + ½ + ℝⁿ + x₁ → e⁻ˣ head_ptr " && r.latex.beta === r.latex.typed + "β " && r.latex.undone === r.latex.typed + String.raw`\beta ` &&
+  r.latex.typed === "∑ᵢ₌₁ⁿ i + ½ + ℝⁿ + x₁ → e⁻ˣ head_ptr " && r.latex.beta === r.latex.typed + "β " && r.latex.logBraced === "n log n " && r.latex.undone === r.latex.typed + String.raw`\beta ` &&
   r.copy.latex.includes(String.raw`\sum_{i=1}^{n} i + \frac{1}{2} + \mathbb{R}^{n} + x_{1} \to e^{-x} head_ptr`) &&
   r.grader.typedLine && r.read.offered === 1 && r.read.texts.includes("x² + 1 = 0") && r.read.latex === "x^{2} + 1 = 0";
 console.log("TYPING", ok ? "ALL_OK" : "FAIL", "errors", JSON.stringify(errors));

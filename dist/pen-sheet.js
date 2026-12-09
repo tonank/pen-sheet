@@ -209,6 +209,7 @@ const pad = dotPad;
 if (!pad?.lastDot || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || [...e.key].length !== 1 || e.key === " ") return;
 if (tools.tool !== "pen" || performance.now() - pad.lastDot.at > 20000 || !pad.el.getClientRects().length) return; // gone or hidden, e.g. another task in full screen
 if (e.target?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
+if ([...document.querySelectorAll("[role=dialog]")].some((d) => d.getClientRects().length && !d.contains(pad.el))) return; // covered by a dialog
 if (pad.typeFromDot(e.key)) e.preventDefault();
 });
 function fingersDraw() {
@@ -2342,7 +2343,9 @@ function latexToText(src) {
     if (c === "{" || c === "}") {
       const a = c === "{" ? readArg(src, i) : null;
       if (a) {
-        out += latexToText(a.raw);
+        const body = latexToText(a.raw);
+        const fn = /\\([A-Za-z]+)$/.exec(src.slice(0, i))?.[1];
+        out += (fn && FUNCTIONS.includes(fn) && /^[\p{L}\p{N}]/u.test(body) ? " " : "") + body; // \log{n} reads log n
         i = a.end;
         continue;
       }
@@ -3025,13 +3028,15 @@ let data = await res.json();
 if (typeof data?.pollUrl === "string" && !data.reply && !data.grades && !data.questions) {
 const pollUrl = new URL(data.pollUrl, typeof location !== "undefined" ? location.href : endpoint).toString();
 let failures = 0;
+let lastPollStatus = 0;
 try {
 while (stillWanted()) {
 let polled = null;
 try {
 const poll = await fetchWithin(AGENT_ASK_MS, pollUrl, { headers: endpointHeaders() });
 if (poll.status === 404 || poll.status === 410) throw new Error("Grading server lost the request");
-if (poll.status === 401 || poll.status === 403 || poll.status === 429) throw httpError(`Grading server error (${poll.status})`, poll.status, true);
+if (poll.status === 401 || poll.status === 403) throw httpError(`Grading server error (${poll.status})`, poll.status, true);
+lastPollStatus = poll.status;
 polled = poll.ok ? await poll.json() : null;
 } catch (err) {
 if (/lost the request/.test(String(err?.message)) || err?.status) throw err;
@@ -3041,7 +3046,7 @@ if (polled) {
 failures = 0;
 onAgentAway(polled.agentAway === true);
 } else {
-if (++failures >= AGENT_FAILURES) throw new Error("Grading server couldn't be reached");
+if (++failures >= AGENT_FAILURES) throw lastPollStatus === 429 ? httpError("Grading server error (429)", 429, true) : new Error("Grading server couldn't be reached");
 await new Promise((resolve) => setTimeout(resolve, 2000));
 }
 }
@@ -4384,7 +4389,8 @@ cur.y += 6;
 for (const t of typedAnswers) {
 const lines = wrapLines(cur.ctx, t.value, "21px system-ui, sans-serif", INNER_W);
 const promptLines = t.prompt ? wrapLines(cur.ctx, t.prompt, "21px system-ui, sans-serif", INNER_W) : [];
-const need = 32 + (promptLines.length + lines.length) * 28 + 30;
+const noteLines = t.note ? wrapLines(cur.ctx, t.note, "20px system-ui, sans-serif", INNER_W) : [];
+const need = 32 + (promptLines.length + lines.length + noteLines.length) * 28 + 30;
 if (cur.y + need > bottomLimit && cur.y > MARGIN + 140) cur = makePage(pages.length + 1);
 const { ctx } = cur;
 ctx.fillStyle = "#000000";
@@ -4403,6 +4409,14 @@ ctx.font = "21px system-ui, sans-serif";
 for (const line of lines) {
 ctx.fillText(line, MARGIN + 12, cur.y + 20);
 cur.y += 28;
+}
+if (t.note) {
+ctx.fillStyle = "#b91c1c";
+ctx.font = "20px system-ui, sans-serif";
+for (const line of wrapLines(ctx, t.note, "20px system-ui, sans-serif", INNER_W)) {
+ctx.fillText(line, MARGIN, cur.y + 24);
+cur.y += 28;
+}
 }
 cur.y += 24;
 }
@@ -6400,9 +6414,14 @@ figureSvg: el.figureSource || problemOf(el, Number(el.getAttribute("height")) ||
 existingPng: ink?.png ?? null,
 inkBox: ink?.box ?? null,
 paperWidth: el.pad?.paperWidth || 1000,
-note: grade?.verdict ? `${word(grade.verdict)}${grade.comment ? ` — ${grade.comment}` : ""}`.slice(0, 400) : grade?.unchecked ? String(grade.feedback || word("notChecked")).slice(0, 400) : "",
+note: pdfNote(grade),
 };
 });
+}
+// The line printed under an answer in the graded PDF: its verdict and comment, or that it was not checked.
+function pdfNote(grade) {
+if (grade?.verdict) return `${word(grade.verdict)}${grade.comment ? ` — ${grade.comment}` : ""}`.slice(0, 400);
+return grade?.unchecked ? String(grade.feedback || word("notChecked")).slice(0, 400) : "";
 }
 // One PDF to send: the questions with the student's handwriting and typed answers, plus the saved work inside it,
 // so whoever checks it can read it anywhere or reopen it in this quiz (⚙ → Open saved work) to grade it.
@@ -6420,7 +6439,7 @@ const el = controls(name)[0];
 const block = el.closest("section, fieldset, li");
 const heading = block?.querySelector("h1, h2, h3, h4, h5, h6, legend")?.textContent?.trim();
 const prompt = [...(block?.querySelectorAll("p") ?? [])].map((p) => p.textContent.trim()).filter(Boolean).join(" ");
-return { label: labelOf(el) || heading || name, prompt, value: String(controlValue(name) ?? "").trim() };
+return { label: labelOf(el) || heading || name, prompt, value: String(controlValue(name) ?? "").trim(), note: pdfNote(graded?.grades?.[name]) };
 })
 .filter((t) => t.value),
 attachment: new TextEncoder().encode(JSON.stringify(exportState())),
@@ -6446,6 +6465,11 @@ return file.text();
 function importState(input) {
 const data = typeof input === "string" ? JSON.parse(input) : input;
 if (!data || typeof data !== "object") throw new Error("Invalid pen-sheet backup file");
+if (retryState) {
+clearRetryState();
+run++; // a hand-in still on its way belongs to the work being replaced
+document.querySelectorAll("pen-submit .pen-send").forEach((b) => b.dataset.label && (b.textContent = b.dataset.label));
+}
 flagged.clear();
 if (Array.isArray(data.flagged)) data.flagged.forEach((id) => flagged.add(String(id)));
 confidences.clear();
@@ -7672,13 +7696,14 @@ return [...pens, ...typed];
 function buildReviewBar(grades) {
 const gradeEntries = Object.entries(grades ?? {});
 if (!gradeEntries.length) return null;
-const counts = { correct: 0, partial: 0, incorrect: 0, blank: 0, other: 0 };
+const counts = { correct: 0, partial: 0, incorrect: 0, blank: 0, other: 0, unchecked: 0 };
 const list = fieldSummaries();
 const byId = new Map(list.map((f) => [f.id, f]));
 let earnedPts = 0, possiblePts = 0, scoredCount = 0, flaggedGraded = 0, confidentMistakes = 0;
 for (const [id, g] of gradeEntries) {
 if (g.verdict && g.verdict in counts) counts[g.verdict]++;
 else counts.other++;
+if (g.unchecked && !g.verdict) counts.unchecked++;
 if (flagged.has(id)) flaggedGraded++;
 if (confidences.get(id) === "sure" && (g.verdict === "incorrect" || g.verdict === "partial")) confidentMistakes++;
 const meta = byId.get(id);
@@ -7720,7 +7745,7 @@ if (counts.partial) pills.push(h("span", { class: "pen-review-pill", "data-verdi
 if (counts.incorrect) pills.push(h("span", { class: "pen-review-pill", "data-verdict": "incorrect" }, `✗ ${counts.incorrect}`));
 if (counts.blank) pills.push(h("span", { class: "pen-review-pill", "data-verdict": "blank" }, `– ${counts.blank}`));
 if (counts.other && !pills.length) pills.push(h("span", { class: "pen-review-pill" }, `${gradeEntries.length} reviewed`));
-const needsWorkCount = counts.partial + counts.incorrect + counts.blank;
+const needsWorkCount = counts.partial + counts.incorrect + counts.blank + counts.unchecked;
 const setFilter = (mode) => {
 reviewFilter = mode;
 if (mode === "all") document.documentElement.removeAttribute("data-review-filter");
@@ -8064,7 +8089,7 @@ rightText ? h("span", { class: "pen-nav-pts" }, rightText) : null,
 );
 });
 const nextTarget = graded
-? list.find((f) => f.grade && f.grade.verdict && f.grade.verdict !== "correct")
+? list.find((f) => f.grade && ((f.grade.verdict && f.grade.verdict !== "correct") || (!f.grade.verdict && f.grade.unchecked)))
 : list.find((f) => f.flagged) ?? list.find((f) => !f.answered);
 const jumpLabel = !nextTarget
 ? ""
@@ -9016,6 +9041,7 @@ return graded;
 if (mine !== run) return null;
 console.warn("Grading uploaded file failed:", err);
 lock(false);
+reapplyRetryLocks();
 const reason = err?.message ? ` (${String(err.message).slice(0, 160)})` : "";
 status(h("p", { role: "alert" }, `Could not grade the uploaded file right now${reason}. Try again, or paste the file into your AI chat.`));
 return null;

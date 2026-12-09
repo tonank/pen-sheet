@@ -352,7 +352,8 @@ cur.y += 6;
 for (const t of typedAnswers) {
 const lines = wrapLines(cur.ctx, t.value, "21px system-ui, sans-serif", INNER_W);
 const promptLines = t.prompt ? wrapLines(cur.ctx, t.prompt, "21px system-ui, sans-serif", INNER_W) : [];
-const need = 32 + (promptLines.length + lines.length) * 28 + 30;
+const noteLines = t.note ? wrapLines(cur.ctx, t.note, "20px system-ui, sans-serif", INNER_W) : [];
+const need = 32 + (promptLines.length + lines.length + noteLines.length) * 28 + 30;
 if (cur.y + need > bottomLimit && cur.y > MARGIN + 140) cur = makePage(pages.length + 1);
 const { ctx } = cur;
 ctx.fillStyle = "#000000";
@@ -371,6 +372,14 @@ ctx.font = "21px system-ui, sans-serif";
 for (const line of lines) {
 ctx.fillText(line, MARGIN + 12, cur.y + 20);
 cur.y += 28;
+}
+if (t.note) {
+ctx.fillStyle = "#b91c1c";
+ctx.font = "20px system-ui, sans-serif";
+for (const line of wrapLines(ctx, t.note, "20px system-ui, sans-serif", INNER_W)) {
+ctx.fillText(line, MARGIN, cur.y + 24);
+cur.y += 28;
+}
 }
 cur.y += 24;
 }

@@ -1568,9 +1568,14 @@ figureSvg: el.figureSource || problemOf(el, Number(el.getAttribute("height")) ||
 existingPng: ink?.png ?? null,
 inkBox: ink?.box ?? null,
 paperWidth: el.pad?.paperWidth || 1000,
-note: grade?.verdict ? `${word(grade.verdict)}${grade.comment ? ` — ${grade.comment}` : ""}`.slice(0, 400) : grade?.unchecked ? String(grade.feedback || word("notChecked")).slice(0, 400) : "",
+note: pdfNote(grade),
 };
 });
+}
+// The line printed under an answer in the graded PDF: its verdict and comment, or that it was not checked.
+function pdfNote(grade) {
+if (grade?.verdict) return `${word(grade.verdict)}${grade.comment ? ` — ${grade.comment}` : ""}`.slice(0, 400);
+return grade?.unchecked ? String(grade.feedback || word("notChecked")).slice(0, 400) : "";
 }
 // One PDF to send: the questions with the student's handwriting and typed answers, plus the saved work inside it,
 // so whoever checks it can read it anywhere or reopen it in this quiz (⚙ → Open saved work) to grade it.
@@ -1588,7 +1593,7 @@ const el = controls(name)[0];
 const block = el.closest("section, fieldset, li");
 const heading = block?.querySelector("h1, h2, h3, h4, h5, h6, legend")?.textContent?.trim();
 const prompt = [...(block?.querySelectorAll("p") ?? [])].map((p) => p.textContent.trim()).filter(Boolean).join(" ");
-return { label: labelOf(el) || heading || name, prompt, value: String(controlValue(name) ?? "").trim() };
+return { label: labelOf(el) || heading || name, prompt, value: String(controlValue(name) ?? "").trim(), note: pdfNote(graded?.grades?.[name]) };
 })
 .filter((t) => t.value),
 attachment: new TextEncoder().encode(JSON.stringify(exportState())),
@@ -1614,6 +1619,11 @@ return file.text();
 function importState(input) {
 const data = typeof input === "string" ? JSON.parse(input) : input;
 if (!data || typeof data !== "object") throw new Error("Invalid pen-sheet backup file");
+if (retryState) {
+clearRetryState();
+run++; // a hand-in still on its way belongs to the work being replaced
+document.querySelectorAll("pen-submit .pen-send").forEach((b) => b.dataset.label && (b.textContent = b.dataset.label));
+}
 flagged.clear();
 if (Array.isArray(data.flagged)) data.flagged.forEach((id) => flagged.add(String(id)));
 confidences.clear();
@@ -2840,13 +2850,14 @@ return [...pens, ...typed];
 function buildReviewBar(grades) {
 const gradeEntries = Object.entries(grades ?? {});
 if (!gradeEntries.length) return null;
-const counts = { correct: 0, partial: 0, incorrect: 0, blank: 0, other: 0 };
+const counts = { correct: 0, partial: 0, incorrect: 0, blank: 0, other: 0, unchecked: 0 };
 const list = fieldSummaries();
 const byId = new Map(list.map((f) => [f.id, f]));
 let earnedPts = 0, possiblePts = 0, scoredCount = 0, flaggedGraded = 0, confidentMistakes = 0;
 for (const [id, g] of gradeEntries) {
 if (g.verdict && g.verdict in counts) counts[g.verdict]++;
 else counts.other++;
+if (g.unchecked && !g.verdict) counts.unchecked++;
 if (flagged.has(id)) flaggedGraded++;
 if (confidences.get(id) === "sure" && (g.verdict === "incorrect" || g.verdict === "partial")) confidentMistakes++;
 const meta = byId.get(id);
@@ -2888,7 +2899,7 @@ if (counts.partial) pills.push(h("span", { class: "pen-review-pill", "data-verdi
 if (counts.incorrect) pills.push(h("span", { class: "pen-review-pill", "data-verdict": "incorrect" }, `✗ ${counts.incorrect}`));
 if (counts.blank) pills.push(h("span", { class: "pen-review-pill", "data-verdict": "blank" }, `– ${counts.blank}`));
 if (counts.other && !pills.length) pills.push(h("span", { class: "pen-review-pill" }, `${gradeEntries.length} reviewed`));
-const needsWorkCount = counts.partial + counts.incorrect + counts.blank;
+const needsWorkCount = counts.partial + counts.incorrect + counts.blank + counts.unchecked;
 const setFilter = (mode) => {
 reviewFilter = mode;
 if (mode === "all") document.documentElement.removeAttribute("data-review-filter");
@@ -3232,7 +3243,7 @@ rightText ? h("span", { class: "pen-nav-pts" }, rightText) : null,
 );
 });
 const nextTarget = graded
-? list.find((f) => f.grade && f.grade.verdict && f.grade.verdict !== "correct")
+? list.find((f) => f.grade && ((f.grade.verdict && f.grade.verdict !== "correct") || (!f.grade.verdict && f.grade.unchecked)))
 : list.find((f) => f.flagged) ?? list.find((f) => !f.answered);
 const jumpLabel = !nextTarget
 ? ""
@@ -4184,6 +4195,7 @@ return graded;
 if (mine !== run) return null;
 console.warn("Grading uploaded file failed:", err);
 lock(false);
+reapplyRetryLocks();
 const reason = err?.message ? ` (${String(err.message).slice(0, 160)})` : "";
 status(h("p", { role: "alert" }, `Could not grade the uploaded file right now${reason}. Try again, or paste the file into your AI chat.`));
 return null;

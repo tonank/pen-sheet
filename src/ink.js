@@ -108,6 +108,7 @@ const pad = dotPad;
 if (!pad?.lastDot || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || [...e.key].length !== 1 || e.key === " ") return;
 if (tools.tool !== "pen" || performance.now() - pad.lastDot.at > 20000 || !pad.el.getClientRects().length) return; // gone or hidden, e.g. another task in full screen
 if (e.target?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
+if ([...document.querySelectorAll("[role=dialog]")].some((d) => d.getClientRects().length && !d.contains(pad.el))) return; // covered by a dialog
 if (pad.typeFromDot(e.key)) e.preventDefault();
 });
 function fingersDraw() {

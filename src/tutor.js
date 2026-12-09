@@ -252,13 +252,15 @@ let data = await res.json();
 if (typeof data?.pollUrl === "string" && !data.reply && !data.grades && !data.questions) {
 const pollUrl = new URL(data.pollUrl, typeof location !== "undefined" ? location.href : endpoint).toString();
 let failures = 0;
+let lastPollStatus = 0;
 try {
 while (stillWanted()) {
 let polled = null;
 try {
 const poll = await fetchWithin(AGENT_ASK_MS, pollUrl, { headers: endpointHeaders() });
 if (poll.status === 404 || poll.status === 410) throw new Error("Grading server lost the request");
-if (poll.status === 401 || poll.status === 403 || poll.status === 429) throw httpError(`Grading server error (${poll.status})`, poll.status, true);
+if (poll.status === 401 || poll.status === 403) throw httpError(`Grading server error (${poll.status})`, poll.status, true);
+lastPollStatus = poll.status;
 polled = poll.ok ? await poll.json() : null;
 } catch (err) {
 if (/lost the request/.test(String(err?.message)) || err?.status) throw err;
@@ -268,7 +270,7 @@ if (polled) {
 failures = 0;
 onAgentAway(polled.agentAway === true);
 } else {
-if (++failures >= AGENT_FAILURES) throw new Error("Grading server couldn't be reached");
+if (++failures >= AGENT_FAILURES) throw lastPollStatus === 429 ? httpError("Grading server error (429)", 429, true) : new Error("Grading server couldn't be reached");
 await new Promise((resolve) => setTimeout(resolve, 2000));
 }
 }
