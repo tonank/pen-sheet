@@ -2344,7 +2344,7 @@ function latexToText(src) {
       const a = c === "{" ? readArg(src, i) : null;
       if (a) {
         const body = latexToText(a.raw);
-        const fn = /\\([A-Za-z]+)$/.exec(src.slice(0, i))?.[1];
+        const fn = /\\([A-Za-z]+)$/.exec(src.slice(Math.max(0, i - 12), i))?.[1];
         out += (fn && FUNCTIONS.includes(fn) && /^[\p{L}\p{N}]/u.test(body) ? " " : "") + body; // \log{n} reads log n
         i = a.end;
         continue;
@@ -3036,7 +3036,7 @@ lastPollStatus = 0; // a poll that gets no answer at all says nothing about rate
 try {
 const poll = await fetchWithin(AGENT_ASK_MS, pollUrl, { headers: endpointHeaders() });
 if (poll.status === 404 || poll.status === 410) throw new Error("Grading server lost the request");
-if (poll.status === 401 || poll.status === 403) throw httpError(`Grading server error (${poll.status})`, poll.status, true);
+if (poll.status >= 400 && poll.status < 500 && poll.status !== 408 && poll.status !== 429) throw httpError(`Grading server error (${poll.status})`, poll.status, true);
 lastPollStatus = poll.status;
 polled = poll.ok ? await poll.json() : null;
 } catch (err) {
@@ -6004,7 +6004,7 @@ parsed = parseReply(reply);
 } catch (parseErr) {
 const rawText = typeof reply === "string" ? reply.trim() : "";
 if (!rawText) throw parseErr;
-if (/^(```(json)?\s*)?\{\s*"/i.test(rawText)) throw new Error("Claude's reply was cut off"); // JSON that never closed, not prose
+if (looksStructured(rawText)) throw new Error("Claude's reply was cut off"); // JSON that never closed, not prose
 parsed = { markdown: rawText, questions: [], summary: "" };
 }
 const normalized = normalizeGrades(parsed, targetItems.map((it) => it.q));
@@ -6043,13 +6043,16 @@ if (canRetry) statusBox()?.prepend(h("button", { type: "button", class: "pen-she
 return null;
 }
 }
+// A reply that starts as JSON rather than prose: a ```json fence opening an object, an object whose first key
+// is quoted, or an empty object on its own. "{x | x > 0} …" and "{} is an empty object." are prose.
+const looksStructured = (raw) => /^```json\s*\{|^(```\s*)?\{\s*"|^(```(json)?\s*)?\{\s*\}\s*(```)?$/i.test(raw);
 // The coaching text of a reply: its Markdown, or the reply itself when it is prose with no grades.
 // A structured reply with no grades, Markdown or summary (an empty object too) was cut off.
 function coachingOf(normalized, parsed, reply) {
 const markdown = normalized.markdown || parsed?.markdown || "";
 if (markdown || normalized.summary || Object.keys(normalized.grades).length) return markdown;
 const raw = typeof reply === "string" ? reply.trim() : "";
-if (raw && !/^(```(json)?\s*)?\{\s*("|\})/i.test(raw)) return raw;
+if (raw && !looksStructured(raw)) return raw;
 throw new Error("Claude's reply was cut off");
 }
 // What went wrong, in words for a student, and whether trying again can help. The technical detail stays in the console.
@@ -6423,6 +6426,7 @@ note: pdfNote(grade),
 }
 // The line printed under an answer in the graded PDF: its verdict and comment, or that it was not checked.
 function pdfNote(grade) {
+if (graded?.fromUpload) return ""; // those grades are about the uploaded file, not the answers on this page
 if (grade?.verdict) return `${word(grade.verdict)}${grade.comment ? ` — ${grade.comment}` : ""}`.slice(0, 400);
 return grade?.unchecked ? String(grade.feedback || word("notChecked")).slice(0, 400) : "";
 }
@@ -6803,7 +6807,8 @@ for (const r of rows) {
 const prev = graded?.grades?.[r.f.id];
 const verdict = r.verdictSel.value;
 const pts = Math.max(0, Math.min(r.maxPts, Number(r.ptsInput.value) || 0));
-const feedback = r.commentInput.value.trim();
+const typedComment = r.commentInput.value.trim();
+const feedback = verdict && prev?.unchecked && typedComment === String(prev.feedback ?? "").trim() ? "" : typedComment; // the Not checked notice goes once there is a verdict
 const nextTime = r.nextInput.value.trim();
 const met = r.rubricChecks.filter((c) => c.cb.checked).map((c) => c.idx);
 const { unchecked, ...prevRest } = prev ?? {};
@@ -9029,7 +9034,7 @@ parsed = parseReply(reply);
 } catch (parseErr) {
 const rawText = typeof reply === "string" ? reply.trim() : "";
 if (!rawText) throw parseErr;
-if (/^(```(json)?\s*)?\{\s*"/i.test(rawText)) throw new Error("Claude's reply was cut off"); // JSON that never closed, not prose
+if (looksStructured(rawText)) throw new Error("Claude's reply was cut off"); // JSON that never closed, not prose
 parsed = { markdown: rawText, questions: [], summary: "" };
 }
 const normalized = normalizeGrades(parsed, items.map((it) => it.q));
@@ -9043,8 +9048,8 @@ return graded;
 } catch (err) {
 if (mine !== run) return null;
 console.warn("Grading uploaded file failed:", err);
-const reason = err?.message ? ` (${String(err.message).slice(0, 160)})` : "";
-const alert = h("p", { role: "alert" }, `Could not grade the uploaded file right now${reason}. Try again, or paste the file into your AI chat.`);
+const { reason, retry: canRetry } = explainFailure(err);
+const alert = h("p", { role: "alert" }, `Could not grade the uploaded file: ${reason}. ${canRetry ? "Try again, or paste" : "You can paste"} the file into your AI chat.`);
 if (graded) {
 showFeedback(); // the earlier review comes back on screen, locked, with the error beside it
 tell(alert);

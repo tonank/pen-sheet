@@ -115,6 +115,27 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
   errors.push(...log.errors);
   await page.context().close();
 }
+// 2c4. A ```json fence cut off at its opening brace is a cut-off reply; prose that starts with {} is feedback.
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: reply("```json\n{") });
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.bareFenceFails = /incomplete/.test(st.status) && (await page.locator(".pen-retry-btn").count()) === 1;
+  errors.push(...log.errors);
+  await page.context().close();
+}
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: reply("{} is an empty object, so start the table there.") });
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.emptyObjectProseShown = !/couldn't be checked/.test(st.status) && /start the table there/.test(await page.locator("body").innerText());
+  errors.push(...log.errors);
+  await page.context().close();
+}
 // 2d. A 429 is "busy" with Try again, even when the provider's text mentions the API key.
 {
   const { page, log } = await openQuiz(browser, srv, { chat: (r) => r.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ error: { message: "This API key has exceeded its rate limit." } }) }) });
@@ -226,6 +247,19 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
   errors.push(...log.errors);
   await page.context().close();
 }
+// 3f. A poll the grading server refuses for good (413) is named at once, with no Try again.
+{
+  const { page, log } = await openQuiz(browser, srv, { grader: null });
+  await page.route("https://grader.example/**", (r) => /\/grade$/.test(r.request().url()) ? r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ pollUrl: "https://grader.example/poll/1" }) }) : r.fulfill({ status: 413, contentType: "application/json", body: "{}" }));
+  await page.evaluate(() => window.PenSheet.configure({ endpoint: "https://grader.example/grade" }));
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.pollTerminalNamed = /error 413/.test(st.status) && (await page.locator(".pen-retry-btn").count()) === 0;
+  errors.push(...log.errors);
+  await page.context().close();
+}
 // 4. A question the AI skipped says "Not checked"; an unanswered one counts as blank and keeps the full total.
 {
   const qs = gradeReply().questions;
@@ -307,7 +341,7 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
   await page.locator('.pen-inline-review[data-for="q3"] select.pen-grader-field').selectOption("correct");
   await page.locator("button.pen-send", { hasText: "Finish & Save Review" }).click();
   await page.waitForTimeout(300);
-  out.teacherVerdictClearsUnchecked = await page.evaluate(() => { const g = window.PenSheet.exportState().graded?.grades ?? {}; return g.q2?.verdict === "correct" && !g.q2?.unchecked; }) && (await page.locator(".pen-retry-missed").count()) === 0;
+  out.teacherVerdictClearsUnchecked = await page.evaluate(() => { const g = window.PenSheet.exportState().graded?.grades ?? {}; return g.q2?.verdict === "correct" && !g.q2?.unchecked && !/Not checked/.test(g.q2?.feedback ?? ""); }) && (await page.locator(".pen-retry-missed").count()) === 0;
   errors.push(...log.errors);
   await page.context().close();
 }
@@ -320,6 +354,13 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
   await page.waitForFunction(() => /Recheck the merge step/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
   out.uploadGraded = /Recheck the merge step/.test(await page.locator("body").innerText());
   out.uploadNoRetryMissed = out.uploadGraded && (await page.locator(".pen-retry-missed").count()) === 0;
+  const uploadPdf = page.waitForEvent("download");
+  await page.getByRole("button", { name: /Save graded work/ }).first().click();
+  const uploadPdfPath = await (await uploadPdf).path();
+  const uploadPdfText = uploadPdfPath ? (await import("node:fs")).readFileSync(uploadPdfPath).toString("latin1") : "";
+  const uploadPages = uploadPdfText.slice(0, uploadPdfText.indexOf("/Type /EmbeddedFile"));
+  const q1At = uploadPages.indexOf("[q1]"); // the note would follow the q1 box; the checker page further on may quote feedback
+  out.uploadNotesNotOnPage = q1At >= 0 && !uploadPages.slice(q1At, q1At + 400).includes("Recheck the merge step");
   out.uploadNoMisread = out.uploadGraded && /split then merge/.test(await page.locator("body").innerText()) && (await page.locator(".pen-misread").count()) === 0;
   errors.push(...log.errors);
   await page.context().close();
@@ -380,6 +421,30 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
   await page.locator("input.pen-boox-file").first().setInputFiles({ name: "work.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64") });
   await page.waitForFunction(() => /Could not grade the uploaded file/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
   out.failedUploadKeepsReview = await page.evaluate(() => /Could not grade the uploaded file/.test(document.body.innerText) && Boolean(document.querySelector(".pen-score-pill")) && document.querySelector("pen-input[name=q1]").pad.readOnly);
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 4l. An upload the AI key refuses says so, without Try again.
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: (r) => r.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { message: "Incorrect API key provided." } }) }) });
+  await page.locator("input.pen-boox-file").first().setInputFiles({ name: "work.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64") });
+  await page.waitForFunction(() => /Could not grade the uploaded file/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
+  const text = await page.locator("body").innerText();
+  out.uploadRefusedPlain = /Could not grade the uploaded file: the AI key set up on this page was refused/.test(text) && !/Try again, or paste/.test(text);
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 4m. An answer named like an Object method is not taken as graded when the reply skips it.
+{
+  const qs = gradeReply().questions;
+  const { page, log } = await openQuiz(browser, srv, { chat: reply(gradeReply({ questions: [qs[0]] })) });
+  await page.evaluate(() => { const p = document.createElement("pen-input"); p.setAttribute("name", "constructor"); p.setAttribute("label", "Extra"); document.querySelector("pen-input[name=q3]").closest("section").append(p); });
+  await page.waitForFunction(() => document.querySelector("pen-input[name=constructor]")?.pad?.laidOutWidth);
+  await penWrite(page, "q1");
+  await penWrite(page, "constructor");
+  await clickHandIn(page);
+  await waitDone(page);
+  out.inheritedNameUnchecked = await page.evaluate(() => { const g = window.PenSheet.exportState().graded?.grades ?? {}; return Object.hasOwn(g, "constructor") && g.constructor.unchecked === true; });
   errors.push(...log.errors);
   await page.context().close();
 }
@@ -513,7 +578,7 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
 const ok =
   out.reviewKeptAfterSave && out.saveNoteShown === 1 && out.truncatedFails && out.truncatedEditable && out.keyRefusedPlain &&
   out.cutInFirstFails && out.cutInFirstEditable && out.endpointRefusedPlain && out.retryOffersSkipped && out.retryReopensSkipped &&
-  out.upperFenceCutFails && out.pollRetriedAfter429 && out.failedUploadKeepsReview && out.weakSpotsNameUnchecked && out.unansweredPollsNotBusy &&out.needsWorkCountsUnchecked && out.nextGoesToUnchecked && out.failedUploadKeepsRetryLocks && out.importEndsRetry && out.dotBehindDialogIgnored && out.summaryOnlyShown && out.emptyObjectFails && out.otherStatusNamed && out.pollBusy && out.pdfSaysNotChecked && out.jsonExampleProseShown && out.pollRefusedPlain && out.uploadNoMisread && out.emptyUploadFails && out.proseRetryKeepsUnresolved && out.teacherVerdictClearsUnchecked && out.uploadNoRetryMissed &&
+  out.upperFenceCutFails && out.pollRetriedAfter429 && out.bareFenceFails && out.emptyObjectProseShown && out.pollTerminalNamed && out.uploadNotesNotOnPage && out.uploadRefusedPlain && out.inheritedNameUnchecked && out.failedUploadKeepsReview && out.weakSpotsNameUnchecked && out.unansweredPollsNotBusy &&out.needsWorkCountsUnchecked && out.nextGoesToUnchecked && out.failedUploadKeepsRetryLocks && out.importEndsRetry && out.dotBehindDialogIgnored && out.summaryOnlyShown && out.emptyObjectFails && out.otherStatusNamed && out.pollBusy && out.pdfSaysNotChecked && out.jsonExampleProseShown && out.pollRefusedPlain && out.uploadNoMisread && out.emptyUploadFails && out.proseRetryKeepsUnresolved && out.teacherVerdictClearsUnchecked && out.uploadNoRetryMissed &&
   out.braceProseShown && out.rateLimitBusy && out.unauthorizedQuotaRefused && out.unauthorizedWordingIgnored && out.retryKeepsCoaching && out.staleDotIgnored && out.hiddenDotIgnored && out.typingPenRemembered &&
   out.skippedSaysNotChecked && out.blankCounted && out.hoverNotRemembered && out.contactRemembered && out.twoFingersNoInk &&
   out.clickThenTypeOk && out.aaKeepsTyping && out.sigmaClickStaysDot.ok && out.phoneTitleWidth > 200 && out.paneLabelWidth > 40 &&

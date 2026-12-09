@@ -260,7 +260,7 @@ lastPollStatus = 0; // a poll that gets no answer at all says nothing about rate
 try {
 const poll = await fetchWithin(AGENT_ASK_MS, pollUrl, { headers: endpointHeaders() });
 if (poll.status === 404 || poll.status === 410) throw new Error("Grading server lost the request");
-if (poll.status === 401 || poll.status === 403) throw httpError(`Grading server error (${poll.status})`, poll.status, true);
+if (poll.status >= 400 && poll.status < 500 && poll.status !== 408 && poll.status !== 429) throw httpError(`Grading server error (${poll.status})`, poll.status, true);
 lastPollStatus = poll.status;
 polled = poll.ok ? await poll.json() : null;
 } catch (err) {

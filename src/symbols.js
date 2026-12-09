@@ -430,7 +430,7 @@ function latexToText(src) {
       const a = c === "{" ? readArg(src, i) : null;
       if (a) {
         const body = latexToText(a.raw);
-        const fn = /\\([A-Za-z]+)$/.exec(src.slice(0, i))?.[1];
+        const fn = /\\([A-Za-z]+)$/.exec(src.slice(Math.max(0, i - 12), i))?.[1];
         out += (fn && FUNCTIONS.includes(fn) && /^[\p{L}\p{N}]/u.test(body) ? " " : "") + body; // \log{n} reads log n
         i = a.end;
         continue;
