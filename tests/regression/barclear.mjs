@@ -28,6 +28,11 @@ for (const [w, touch] of [[600, true], [992, true], [1280, false]]) { const boox
     const x = c.x + 100, y = c.y + 120;
     await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 80, y + 4, { steps: 6 }); await page.mouse.up();
     out[w].inkOffset = await page.evaluate(([x, y]) => { const pad = document.querySelector("pen-input[name=long]").pad; const r = pad.canvas.getBoundingClientRect(); const [px, py] = pad.strokes[0].points[0]; return Math.round(Math.hypot(r.left + px * pad.scale - x, r.top + py * pad.scale - y)); }, [x, y]);
+    // A rect cleared mid-stroke (a scroll or resize) is measured again, and the stroke keeps its points.
+    await page.mouse.move(x, y + 40); await page.mouse.down(); await page.mouse.move(x + 30, y + 42, { steps: 2 });
+    await page.evaluate(() => { document.querySelector("pen-input[name=long]").pad.rect = null; });
+    await page.mouse.move(x + 80, y + 44, { steps: 3 }); await page.mouse.up();
+    out[w].rectResetPoints = await page.evaluate(() => document.querySelector("pen-input[name=long]").pad.strokes.at(-1)?.points.length ?? 0);
     // The typing box opens where the tap was.
     await page.evaluate(() => { window.PenSheet.tools.tool = "type"; });
     await page.mouse.click(x, y + 100);
@@ -46,6 +51,6 @@ for (const [w, touch] of [[600, true], [992, true], [1280, false]]) { const boox
   }
   await ctx.close();
 }
-const ok = Object.values(out).every((o) => !o.coveredLong && !o.coveredShort && !o.coveredCol) && out[600].stripLong > 0 && out[600].stripShort === 0 && out[992].stripLong > 0 && out[1280].stripLong === 0 && Object.values(out).every((o) => o.stripCol === 0) && out[600].inkOffset <= 2 && out[600].typeOffset <= 40 && [600, 1280].every((w) => out[w].stampOffset >= 0 && out[w].stampOffset <= 3);
+const ok = Object.values(out).every((o) => !o.coveredLong && !o.coveredShort && !o.coveredCol) && out[600].stripLong > 0 && out[600].stripShort === 0 && out[992].stripLong > 0 && out[1280].stripLong === 0 && Object.values(out).every((o) => o.stripCol === 0) && out[600].inkOffset <= 2 && out[600].rectResetPoints >= 5 && errors.length === 0 && out[600].typeOffset <= 40 && [600, 1280].every((w) => out[w].stampOffset >= 0 && out[w].stampOffset <= 3);
 console.log(JSON.stringify(out)); console.log(ok ? "BARCLEAR ALL_OK" : "BARCLEAR FAIL", "errors", JSON.stringify(errors));
 await browser.close(); srv.close();

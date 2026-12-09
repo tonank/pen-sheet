@@ -34,8 +34,11 @@ await fresh.waitForFunction(() => [...document.querySelectorAll("pen-input")].ev
 await fresh.locator('input[type=file][accept*="pdf"]').first().setInputFiles(here + "graded.pdf");
 await fresh.waitForTimeout(600);
 const verdicts = await fresh.evaluate(() => [...new Set([...document.querySelectorAll("[data-verdict]")].map((e) => e.dataset.verdict))].sort());
+const restored = await fresh.evaluate(() => { const g = window.PenSheet.exportState().graded?.grades ?? {}; return [g.q1?.verdict, g.q1?.feedback, g.q2?.verdict, g.q2?.feedback]; });
+const sameGrades = JSON.stringify(restored) === JSON.stringify(["correct", "Nicely done.", "partial", "Check the units: area is in square metres."]);
+console.log("restored grades:", JSON.stringify(restored));
 console.log("reopened verdicts:", JSON.stringify(verdicts), "name:", dl.suggestedFilename());
 const hubKept = await fresh.evaluate(() => Boolean(document.querySelector(".pen-score-pill")) && /Restored backup/.test(document.body.innerText));
 console.log("review kept after restore:", hubKept);
-console.log("GRADED", verdicts.join() === "correct,partial" && hubKept ? "OK" : "FAIL", "errors", JSON.stringify(errors));
+console.log("GRADED", verdicts.join() === "correct,partial" && sameGrades && hubKept ? "OK" : "FAIL", "errors", JSON.stringify(errors));
 await browser.close(); srv.close();
