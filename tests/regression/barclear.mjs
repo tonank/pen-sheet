@@ -34,9 +34,16 @@ for (const [w, touch] of [[600, true], [992, true], [1280, false]]) { const boox
     await page.waitForSelector("pen-input[name=long] textarea, pen-input[name=long] [contenteditable]");
     out[w].typeOffset = await page.evaluate((y) => { const ed = document.querySelector("pen-input[name=long] textarea, pen-input[name=long] [contenteditable]").getBoundingClientRect(); return Math.round(Math.abs(ed.top + ed.height / 2 - y)); }, y + 100);
     await page.keyboard.press("Escape");
+    // A teacher stamp lands where the paper was tapped, below the strip (centre within 3 paper units).
+    await page.evaluate(() => { window.PenSheet.tools.tool = "pen"; window.PenSheet.openManualReview(); });
+    await page.locator('.pen-stamp-pick[data-for="long"][data-kind="tick"]').click();
+    await page.locator("pen-input[name=long] canvas").first().scrollIntoViewIfNeeded();
+    const cs = await page.locator("pen-input[name=long] canvas").first().boundingBox();
+    await page.mouse.click(cs.x + 200, cs.y + 80);
+    out[w].stampOffset = await page.evaluate(() => { const pad = document.querySelector("pen-input[name=long]").pad; const m = pad.marks.at(-1); return m ? Math.round(Math.hypot(m.x + m.w / 2 - 200 / pad.scale, m.y + m.h / 2 - 80 / pad.scale)) : -1; });
   }
   await ctx.close();
 }
-const ok = Object.values(out).every((o) => !o.coveredLong && !o.coveredShort && !o.coveredCol) && out[600].stripLong > 0 && out[600].stripShort === 0 && out[992].stripLong > 0 && out[1280].stripLong === 0 && Object.values(out).every((o) => o.stripCol === 0) && out[600].inkOffset <= 2 && out[600].typeOffset <= 40;
+const ok = Object.values(out).every((o) => !o.coveredLong && !o.coveredShort && !o.coveredCol) && out[600].stripLong > 0 && out[600].stripShort === 0 && out[992].stripLong > 0 && out[1280].stripLong === 0 && Object.values(out).every((o) => o.stripCol === 0) && out[600].inkOffset <= 2 && out[600].typeOffset <= 40 && out[600].stampOffset >= 0 && out[600].stampOffset <= 3;
 console.log(JSON.stringify(out)); console.log(ok ? "BARCLEAR ALL_OK" : "BARCLEAR FAIL", "errors", JSON.stringify(errors));
 await browser.close(); srv.close();
