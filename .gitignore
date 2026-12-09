@@ -1,8 +1,5 @@
 node_modules/
-*.inbox/
 *.log
-
-
 __pycache__/
 *.pyc
 *.inbox/

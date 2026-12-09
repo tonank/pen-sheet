@@ -1,0 +1,39 @@
+import { CHROME, HERE } from "./env.mjs";
+// A graded copy saved as PDF carries each verdict and comment under its answer, and reopens with the grades.
+import { chromium } from "playwright-core";
+import { writeFileSync, readFileSync } from "node:fs";
+import { serve } from "./serve.mjs";
+const here = HERE + "/";
+const srv = await serve({ "/": here + "sample.html", "/pen-sheet.js": process.argv[2] });
+const browser = await chromium.launch({ executablePath: CHROME });
+const page = await browser.newPage({ viewport: { width: 1000, height: 900 }, acceptDownloads: true });
+const errors = []; page.on("pageerror", (e) => errors.push(e.message));
+await page.addInitScript(() => {
+  const sample = async () => ({ text: JSON.stringify({ questions: [{ id: "q1", verdict: "correct", feedback: "Nicely done." }, { id: "q2", verdict: "partial", feedback: "Check the units: area is in square metres." }], summary: "Good work." }), truncated: false });
+  sample.limits = async () => ({ maxPromptBytes: 262144, images: { maxCount: 5, maxInputBytes: 2e7, mediaTypes: ["image/png"] } });
+  window.claude = Object.freeze({ use: (n) => Promise.resolve(n === "sample" ? sample : null) });
+});
+await page.goto(srv.base + "/"); await page.evaluate(() => localStorage.clear()); await page.reload();
+await page.waitForFunction(() => [...document.querySelectorAll("pen-input")].every((p) => p.pad?.laidOutWidth));
+for (const name of ["q1", "q2"]) {
+  const box = await page.locator(`pen-input[name=${name}] canvas`).first().boundingBox();
+  await page.mouse.move(box.x + 40, box.y + 40); await page.mouse.down();
+  for (let i = 1; i <= 12; i++) await page.mouse.move(box.x + 40 + i * 12, box.y + 40 + (i % 3) * 10);
+  await page.mouse.up();
+}
+await page.getByRole("button", { name: /^Hand in$/ }).first().click();
+await page.waitForSelector("[data-verdict]");
+const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /Save graded work/ }).first().click()]);
+await dl.saveAs(here + "graded.pdf");
+const bytes = readFileSync(here + "graded.pdf"); const text = bytes.toString("latin1");
+const m = /\/Filter \/DCTDecode \/Length (\d+) >>\nstream\n/.exec(text);
+writeFileSync(here + "graded-page1.jpg", bytes.subarray(m.index + m[0].length, m.index + m[0].length + Number(m[1])));
+const fresh = await browser.newPage(); fresh.on("pageerror", (e) => errors.push(e.message));
+await fresh.goto(srv.base + "/"); await fresh.evaluate(() => localStorage.clear()); await fresh.reload();
+await fresh.waitForFunction(() => [...document.querySelectorAll("pen-input")].every((p) => p.pad?.laidOutWidth));
+await fresh.locator('input[type=file][accept*="pdf"]').first().setInputFiles(here + "graded.pdf");
+await fresh.waitForTimeout(600);
+const verdicts = await fresh.evaluate(() => [...new Set([...document.querySelectorAll("[data-verdict]")].map((e) => e.dataset.verdict))].sort());
+console.log("reopened verdicts:", JSON.stringify(verdicts), "name:", dl.suggestedFilename());
+console.log("GRADED", verdicts.join() === "correct,partial" ? "OK" : "FAIL", "errors", JSON.stringify(errors));
+await browser.close(); srv.close();

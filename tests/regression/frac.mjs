@@ -1,0 +1,14 @@
+import { CHROME } from "./env.mjs";
+import { chromium } from "playwright-core";
+import { serve } from "./serve.mjs";
+const [bundle, out] = process.argv.slice(2);
+const srv = await serve({ "/": new URL("frac.html", import.meta.url).pathname.slice(1), "/pen-sheet.js": bundle });
+const browser = await chromium.launch({ executablePath: CHROME });
+const page = await browser.newPage({ viewport: { width: 900, height: 1200 } }); const errors = []; page.on("pageerror", (e) => errors.push(e.message));
+await page.goto(srv.base + "/"); await page.waitForFunction(() => [...document.querySelectorAll("pen-input")].every((p) => p.pad?.band));
+const r = await page.evaluate(() => [...document.querySelectorAll("pen-input")].map((p) => `${p.name}: ${p.pad.band.text} h=${p.pad.band.height}`));
+r.forEach((x) => console.log(x));
+const ok = r[0].includes("stacked") && r[1].includes("2 1/3") === false ? false : true;
+console.log("FRACTIONS", r.slice(0, 4).every((x) => x.includes("stacked fractions") && x.includes("h=154")) && !r[4].includes("stacked") ? "OK" : "FAIL", "errors", JSON.stringify(errors));
+if (out) await page.screenshot({ path: out, fullPage: true });
+await browser.close(); srv.close();

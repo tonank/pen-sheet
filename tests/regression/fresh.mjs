@@ -1,0 +1,17 @@
+import { CHROME } from "./env.mjs";
+import { chromium } from "playwright-core";
+import { serve } from "./serve.mjs";
+const bundle = process.argv[2];
+const dir = new URL(".", import.meta.url);
+const html = new URL("pane.html", dir).pathname.slice(1);
+const srv = await serve({ "/": html, "/pen-sheet.js": bundle, "/other.html": html });
+const browser = await chromium.launch({ executablePath: CHROME });
+const page = await browser.newPage();
+await page.goto(srv.base + "/other.html");
+await page.evaluate(() => { localStorage.clear(); localStorage.setItem("pen:focus", "1"); });
+await page.goto(srv.base + "/"); await page.waitForTimeout(600);
+const s = () => page.evaluate(() => `${location.pathname} pane=${document.documentElement.classList.contains("pen-task-pane")}`);
+console.log(process.argv[3], "opened with full-screen preference:", await s());
+await page.goBack(); await page.waitForTimeout(800);
+console.log(process.argv[3], "after Back:", await s());
+await browser.close(); srv.close();
