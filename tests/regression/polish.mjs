@@ -38,6 +38,18 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
   errors.push(...log.errors);
   await page.context().close();
 }
+// 2b. A reply cut off inside its first grade is incomplete too, not feedback.
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: reply('{"questions":[{"id":"q1","verdict":"cor') });
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.cutInFirstFails = /incomplete/.test(st.status) && (await page.locator(".pen-retry-btn").count()) === 1;
+  out.cutInFirstEditable = await page.evaluate(() => !document.querySelector("pen-input[name=q1]").pad.readOnly);
+  errors.push(...log.errors);
+  await page.context().close();
+}
 // 3. A refused key says so in plain words, with no Try again.
 {
   const { page, log } = await openQuiz(browser, srv, { chat: (r) => r.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { message: "Incorrect API key provided: sk-test." } }) }) });
@@ -46,6 +58,19 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
   await waitDone(page);
   const st = await statusInfo(page);
   out.keyRefusedPlain = /key set up on this page was refused/.test(st.status) && !/sk-test|platform\.openai/.test(st.status) && (await page.locator(".pen-retry-btn").count()) === 0;
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 3b. A grading server that refuses access is named as such, not as a refused key.
+{
+  const { page, log } = await openQuiz(browser, srv, { grader: null });
+  await page.route("https://grader.example/**", (r) => r.fulfill({ status: 403, contentType: "application/json", body: "{}" }));
+  await page.evaluate(() => window.PenSheet.configure({ endpoint: "https://grader.example/grade" }));
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.endpointRefusedPlain = /grading server refused access/.test(st.status) && !/AI key/.test(st.status);
   errors.push(...log.errors);
   await page.context().close();
 }
@@ -60,6 +85,12 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
   const st = await statusInfo(page);
   out.skippedSaysNotChecked = await page.evaluate(() => /Not checked/.test(document.querySelector('.pen-feedback[data-for="q2"]')?.innerText ?? ""));
   out.blankCounted = st.verdicts.includes("q3:blank") && st.verdicts.includes("q1:correct") && /4 \/ 7 pts/.test(st.status); // q2 is unchecked, q3 blank counts
+  // Retry missed sends the skipped answer again and keeps the correct one locked.
+  const retryBtn = page.locator(".pen-retry-missed");
+  out.retryOffersSkipped = (await retryBtn.count()) === 1 && /\(2\)/.test(await retryBtn.first().textContent());
+  if (await retryBtn.count()) await retryBtn.first().click();
+  await page.waitForTimeout(300);
+  out.retryReopensSkipped = await page.evaluate(() => !document.querySelector("pen-input[name=q2]").pad.readOnly && document.querySelector("pen-input[name=q1]").pad.readOnly);
   errors.push(...log.errors);
   await page.context().close();
 }
@@ -148,6 +179,7 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
 }
 const ok =
   out.reviewKeptAfterSave && out.saveNoteShown === 1 && out.truncatedFails && out.truncatedEditable && out.keyRefusedPlain &&
+  out.cutInFirstFails && out.cutInFirstEditable && out.endpointRefusedPlain && out.retryOffersSkipped && out.retryReopensSkipped &&
   out.skippedSaysNotChecked && out.blankCounted && out.hoverNotRemembered && out.contactRemembered && out.twoFingersNoInk &&
   out.clickThenTypeOk && out.aaKeepsTyping && out.sigmaClickStaysDot.ok && out.phoneTitleWidth > 200 && out.paneLabelWidth > 40 &&
   out.booxPaneLabelWidth > 40 && /pen-task-back/.test(out.paneFocus) && out.darkClearsEink === "true,false";

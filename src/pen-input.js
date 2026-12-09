@@ -751,7 +751,7 @@ const reviewBar = typeof buildReviewBar === "function" ? buildReviewBar(graded.g
 const summaryNode = graded.summary ? h("div", { class: "pen-summary-card" }, richMarkdown(graded.summary, "pen-md pen-summary")) : null;
 const entries = Object.values(graded.grades ?? {});
 const correctCount = entries.filter((g) => g.verdict === "correct").length;
-const needsWorkCount = entries.filter((g) => g.verdict === "partial" || g.verdict === "incorrect" || g.verdict === "blank").length;
+const needsWorkCount = entries.filter((g) => g.verdict === "partial" || g.verdict === "incorrect" || g.verdict === "blank" || g.unchecked).length;
 const copyNotesBtn =
 typeof buildStudyNotesMarkdown === "function"
 ? h(
@@ -1157,6 +1157,7 @@ parsed = parseReply(reply);
 } catch (parseErr) {
 const rawText = typeof reply === "string" ? reply.trim() : "";
 if (!rawText) throw parseErr;
+if (/^(```(json)?\s*)?\{/.test(rawText)) throw new Error("Claude's reply was cut off"); // JSON that never closed, not prose
 parsed = { markdown: rawText, questions: [], summary: "" };
 }
 const normalized = normalizeGrades(parsed, targetItems.map((it) => it.q));
@@ -1169,6 +1170,7 @@ if (grades[it.q.id]) continue;
 const answered = it.inks.length || (it.typed && String(it.typed).trim());
 const stub = answered ? { id: it.q.id, feedback: word("notChecked") } : { id: it.q.id, verdict: "blank" };
 Object.assign(grades, normalizeGrades({ questions: [stub] }, [it.q]).grades);
+if (answered && grades[it.q.id]) grades[it.q.id].unchecked = true; // Retry missed sends it again
 }
 }
 const marks = {};
@@ -1200,6 +1202,7 @@ function explainFailure(err) {
 const msg = String(err?.message ?? err ?? "");
 if (/published without|not available for this Claude account/.test(msg)) return { reason: msg, retry: false };
 if (/not allowed to use Claude|sign in to Claude|usage limit for this account|can.t read PDF/.test(msg)) return { reason: msg, retry: true };
+if (/Grading server error \((401|403)\)/.test(msg)) return { reason: "the grading server refused access, so whoever set it up needs to check it", retry: false };
 if (/\b(401|403)\b|api key|unauthori[sz]ed|permission/i.test(msg)) return { reason: "the AI key set up on this page was refused, so whoever set it up needs to check it", retry: false };
 if (/\b429\b|quota|rate.?limit|too many/i.test(msg)) return { reason: "the AI is busy or has reached its usage limit", retry: true };
 if (/abort|time.?out|timed out/i.test(msg)) return { reason: "the AI took too long to answer", retry: true };
@@ -1241,7 +1244,7 @@ for (const [name, g] of Object.entries(graded.grades ?? {})) {
 if (g.verdict === "correct") {
 keptGrades[name] = g;
 if (graded.marks?.[name]) keptMarks[name] = graded.marks[name];
-} else if (g.verdict === "partial" || g.verdict === "incorrect" || g.verdict === "blank") {
+} else if (g.verdict === "partial" || g.verdict === "incorrect" || g.verdict === "blank" || g.unchecked) {
 missedIds.add(name);
 prevFeedbackMap.set(name, g);
 }
@@ -4148,6 +4151,7 @@ parsed = parseReply(reply);
 } catch (parseErr) {
 const rawText = typeof reply === "string" ? reply.trim() : "";
 if (!rawText) throw parseErr;
+if (/^(```(json)?\s*)?\{/.test(rawText)) throw new Error("Claude's reply was cut off"); // JSON that never closed, not prose
 parsed = { markdown: rawText, questions: [], summary: "" };
 }
 const normalized = normalizeGrades(parsed, items.map((it) => it.q));
