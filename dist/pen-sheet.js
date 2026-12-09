@@ -2935,6 +2935,8 @@ const whenAgentAway = (fn) => {
 onAgentAway = fn;
 };
 const NEW_QUIZ_EVERY_MS = 20_000;
+// An HTTP failure keeps its status, so explaining it never depends on the provider's wording.
+const httpError = (message, status, server = false) => Object.assign(new Error(message), { status, server });
 function fetchWithin(ms, url, options) {
 const controller = new AbortController();
 const timer = setTimeout(() => controller.abort(), ms);
@@ -2943,7 +2945,7 @@ return fetch(url, { ...options, signal: controller.signal }).finally(() => clear
 async function askAgent({ name, base }, content, { reuse = false, stillWanted = () => true, expects } = {}) {
 const res = await fetchWithin(AGENT_ASK_MS, `${base}ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content, reuse, expects }) });
 if (res.status === 410) newQuizIsHere();
-if (!res.ok) throw new Error(`${name} couldn't be reached (${res.status})`);
+if (!res.ok) throw httpError(`${name} couldn't be reached (${res.status})`, res.status, true);
 const { id } = await res.json();
 let failures = 0;
 try {
@@ -3018,7 +3020,7 @@ async function askEndpoint(endpoint, content, { stillWanted = () => true, expect
 const headers = { "content-type": "application/json", ...endpointHeaders() };
 const payload = { content, ...(submission ? { submission } : {}), ...(expects ? { expects } : {}) };
 const res = await fetchWithin(customConfig.timeoutMs, endpoint, { method: "POST", headers, body: JSON.stringify(payload) });
-if (!res.ok) throw new Error(`Grading server error (${res.status})`);
+if (!res.ok) throw httpError(`Grading server error (${res.status})`, res.status, true);
 let data = await res.json();
 if (typeof data?.pollUrl === "string" && !data.reply && !data.grades && !data.questions) {
 const pollUrl = new URL(data.pollUrl, typeof location !== "undefined" ? location.href : endpoint).toString();
@@ -3132,7 +3134,7 @@ messages: [{ role: "user", content: toOpenAiContent(content) }],
 });
 if (!res.ok) {
 const detail = await readErrorDetail(res);
-throw new Error(`${host} error ${res.status}${detail ? `: ${detail}` : ""}`);
+throw httpError(`${host} error ${res.status}${detail ? `: ${detail}` : ""}`, res.status);
 }
 const data = await res.json();
 const msg = data?.choices?.[0]?.message?.content;
@@ -3153,7 +3155,7 @@ generationConfig: { maxOutputTokens: maxTokens },
 });
 if (!res.ok) {
 const detail = await readErrorDetail(res);
-throw new Error(`Gemini API error ${res.status}${detail ? `: ${detail}` : ""}`);
+throw httpError(`Gemini API error ${res.status}${detail ? `: ${detail}` : ""}`, res.status);
 }
 const data = await res.json();
 const parts = data?.candidates?.[0]?.content?.parts ?? [];
@@ -3175,7 +3177,7 @@ body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: "user", 
 });
 if (!res.ok) {
 const detail = await readErrorDetail(res);
-throw new Error(`Claude API error ${res.status}${detail ? `: ${detail}` : ""}`);
+throw httpError(`Claude API error ${res.status}${detail ? `: ${detail}` : ""}`, res.status);
 }
 const data = await res.json();
 const text = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
@@ -6029,14 +6031,15 @@ return null;
 // What went wrong, in words for a student, and whether trying again can help. The technical detail stays in the console.
 function explainFailure(err) {
 const msg = String(err?.message ?? err ?? "");
-if (/published without|not available for this Claude account/.test(msg)) return { reason: msg, retry: false };
-if (/not allowed to use Claude|sign in to Claude|usage limit for this account|can.t read PDF/.test(msg)) return { reason: msg, retry: true };
-// The HTTP status decides first; the provider's wording only when there is no status.
 const busy = { reason: "the AI is busy or has reached its usage limit", retry: true };
 const keyRefused = { reason: "the AI key set up on this page was refused, so whoever set it up needs to check it", retry: false };
-if (/Grading server error \((401|403)\)/.test(msg)) return { reason: "the grading server refused access, so whoever set it up needs to check it", retry: false };
-if (/\b429\b/.test(msg)) return busy;
-if (/\b(401|403)\b/.test(msg)) return keyRefused;
+// The HTTP status decides; the provider's wording only when there is no status or it says nothing.
+const status = Number(err?.status) || 0;
+if (status === 401 || status === 403) return err.server ? { reason: "the grading server refused access, so whoever set it up needs to check it", retry: false } : keyRefused;
+if (status === 429) return busy;
+if (status >= 500) return { reason: "the AI service had a problem on its side", retry: true };
+if (/published without|not available for this Claude account/.test(msg)) return { reason: msg, retry: false };
+if (/not allowed to use Claude|sign in to Claude|usage limit for this account|can.t read PDF/.test(msg)) return { reason: msg, retry: true };
 if (/quota|rate.?limit|too many/i.test(msg)) return busy;
 if (/api key|unauthori[sz]ed|permission/i.test(msg)) return keyRefused;
 if (/abort|time.?out|timed out/i.test(msg)) return { reason: "the AI took too long to answer", retry: true };

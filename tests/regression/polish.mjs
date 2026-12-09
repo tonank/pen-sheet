@@ -94,6 +94,18 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
   errors.push(...log.errors);
   await page.context().close();
 }
+// 2e2. A 401 stays a refused key whatever the provider's text says: a usage limit, or a 429 in the wording.
+out.unauthorizedWordingIgnored = true;
+for (const message of ["Claude's usage limit for this account was reached.", "Upstream returned 429 while checking the key."]) {
+  const { page, log } = await openQuiz(browser, srv, { chat: (r) => r.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { message } }) }) });
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  if (!(/key set up on this page was refused/.test(st.status) && (await page.locator(".pen-retry-btn").count()) === 0)) out.unauthorizedWordingIgnored = false;
+  errors.push(...log.errors);
+  await page.context().close();
+}
 // 3. A refused key says so in plain words, with no Try again.
 {
   const { page, log } = await openQuiz(browser, srv, { chat: (r) => r.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { message: "Incorrect API key provided: sk-test." } }) }) });
@@ -321,7 +333,7 @@ const ok =
   out.reviewKeptAfterSave && out.saveNoteShown === 1 && out.truncatedFails && out.truncatedEditable && out.keyRefusedPlain &&
   out.cutInFirstFails && out.cutInFirstEditable && out.endpointRefusedPlain && out.retryOffersSkipped && out.retryReopensSkipped &&
   out.upperFenceCutFails && out.proseRetryKeepsUnresolved && out.teacherVerdictClearsUnchecked && out.uploadNoRetryMissed &&
-  out.braceProseShown && out.rateLimitBusy && out.unauthorizedQuotaRefused && out.retryKeepsCoaching && out.staleDotIgnored && out.hiddenDotIgnored && out.typingPenRemembered &&
+  out.braceProseShown && out.rateLimitBusy && out.unauthorizedQuotaRefused && out.unauthorizedWordingIgnored && out.retryKeepsCoaching && out.staleDotIgnored && out.hiddenDotIgnored && out.typingPenRemembered &&
   out.skippedSaysNotChecked && out.blankCounted && out.hoverNotRemembered && out.contactRemembered && out.twoFingersNoInk &&
   out.clickThenTypeOk && out.aaKeepsTyping && out.sigmaClickStaysDot.ok && out.phoneTitleWidth > 200 && out.paneLabelWidth > 40 &&
   out.booxPaneLabelWidth > 40 && /pen-task-back/.test(out.paneFocus) && out.darkClearsEink === "true,false";

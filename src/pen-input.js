@@ -1200,14 +1200,15 @@ return null;
 // What went wrong, in words for a student, and whether trying again can help. The technical detail stays in the console.
 function explainFailure(err) {
 const msg = String(err?.message ?? err ?? "");
-if (/published without|not available for this Claude account/.test(msg)) return { reason: msg, retry: false };
-if (/not allowed to use Claude|sign in to Claude|usage limit for this account|can.t read PDF/.test(msg)) return { reason: msg, retry: true };
-// The HTTP status decides first; the provider's wording only when there is no status.
 const busy = { reason: "the AI is busy or has reached its usage limit", retry: true };
 const keyRefused = { reason: "the AI key set up on this page was refused, so whoever set it up needs to check it", retry: false };
-if (/Grading server error \((401|403)\)/.test(msg)) return { reason: "the grading server refused access, so whoever set it up needs to check it", retry: false };
-if (/\b429\b/.test(msg)) return busy;
-if (/\b(401|403)\b/.test(msg)) return keyRefused;
+// The HTTP status decides; the provider's wording only when there is no status or it says nothing.
+const status = Number(err?.status) || 0;
+if (status === 401 || status === 403) return err.server ? { reason: "the grading server refused access, so whoever set it up needs to check it", retry: false } : keyRefused;
+if (status === 429) return busy;
+if (status >= 500) return { reason: "the AI service had a problem on its side", retry: true };
+if (/published without|not available for this Claude account/.test(msg)) return { reason: msg, retry: false };
+if (/not allowed to use Claude|sign in to Claude|usage limit for this account|can.t read PDF/.test(msg)) return { reason: msg, retry: true };
 if (/quota|rate.?limit|too many/i.test(msg)) return busy;
 if (/api key|unauthori[sz]ed|permission/i.test(msg)) return keyRefused;
 if (/abort|time.?out|timed out/i.test(msg)) return { reason: "the AI took too long to answer", retry: true };

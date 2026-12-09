@@ -162,6 +162,8 @@ const whenAgentAway = (fn) => {
 onAgentAway = fn;
 };
 const NEW_QUIZ_EVERY_MS = 20_000;
+// An HTTP failure keeps its status, so explaining it never depends on the provider's wording.
+const httpError = (message, status, server = false) => Object.assign(new Error(message), { status, server });
 function fetchWithin(ms, url, options) {
 const controller = new AbortController();
 const timer = setTimeout(() => controller.abort(), ms);
@@ -170,7 +172,7 @@ return fetch(url, { ...options, signal: controller.signal }).finally(() => clear
 async function askAgent({ name, base }, content, { reuse = false, stillWanted = () => true, expects } = {}) {
 const res = await fetchWithin(AGENT_ASK_MS, `${base}ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content, reuse, expects }) });
 if (res.status === 410) newQuizIsHere();
-if (!res.ok) throw new Error(`${name} couldn't be reached (${res.status})`);
+if (!res.ok) throw httpError(`${name} couldn't be reached (${res.status})`, res.status, true);
 const { id } = await res.json();
 let failures = 0;
 try {
@@ -245,7 +247,7 @@ async function askEndpoint(endpoint, content, { stillWanted = () => true, expect
 const headers = { "content-type": "application/json", ...endpointHeaders() };
 const payload = { content, ...(submission ? { submission } : {}), ...(expects ? { expects } : {}) };
 const res = await fetchWithin(customConfig.timeoutMs, endpoint, { method: "POST", headers, body: JSON.stringify(payload) });
-if (!res.ok) throw new Error(`Grading server error (${res.status})`);
+if (!res.ok) throw httpError(`Grading server error (${res.status})`, res.status, true);
 let data = await res.json();
 if (typeof data?.pollUrl === "string" && !data.reply && !data.grades && !data.questions) {
 const pollUrl = new URL(data.pollUrl, typeof location !== "undefined" ? location.href : endpoint).toString();
@@ -359,7 +361,7 @@ messages: [{ role: "user", content: toOpenAiContent(content) }],
 });
 if (!res.ok) {
 const detail = await readErrorDetail(res);
-throw new Error(`${host} error ${res.status}${detail ? `: ${detail}` : ""}`);
+throw httpError(`${host} error ${res.status}${detail ? `: ${detail}` : ""}`, res.status);
 }
 const data = await res.json();
 const msg = data?.choices?.[0]?.message?.content;
@@ -380,7 +382,7 @@ generationConfig: { maxOutputTokens: maxTokens },
 });
 if (!res.ok) {
 const detail = await readErrorDetail(res);
-throw new Error(`Gemini API error ${res.status}${detail ? `: ${detail}` : ""}`);
+throw httpError(`Gemini API error ${res.status}${detail ? `: ${detail}` : ""}`, res.status);
 }
 const data = await res.json();
 const parts = data?.candidates?.[0]?.content?.parts ?? [];
@@ -402,7 +404,7 @@ body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: "user", 
 });
 if (!res.ok) {
 const detail = await readErrorDetail(res);
-throw new Error(`Claude API error ${res.status}${detail ? `: ${detail}` : ""}`);
+throw httpError(`Claude API error ${res.status}${detail ? `: ${detail}` : ""}`, res.status);
 }
 const data = await res.json();
 const text = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
