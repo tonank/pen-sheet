@@ -118,11 +118,21 @@ export interface PenSheetAPI {
   ask(prompt: string): Promise<string>;
   fields(): Array<{ q: { id: string; points: number; showPoints?: boolean; rubric?: string[] }; label: string; typed?: string; confidence?: "guess" | "unsure" | "sure"; selfRubric?: number[]; inks: PenImage[] }>;
   InkPad: unknown;
-  tools: { tool: string; color: string; size: number; fingers: string; scratchOut: boolean; penSeen: boolean };
+  /** Shared pen state for every writing box on the page. */
+  tools: {
+    tool: "pen" | "eraser" | "space" | "type" | "symbol";
+    color: string;
+    size: number;
+    fingers: "auto" | "draw" | "scroll";
+    scratchOut: boolean;
+    penSeen: boolean;
+  };
 }
 
 export declare const PenSheet: PenSheetAPI;
 export declare const PenInput: PenSheetAPI;
+export declare const InkPad: PenSheetAPI["InkPad"];
+export declare const tools: PenSheetAPI["tools"];
 export default PenSheet;
 
 declare global {
