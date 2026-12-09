@@ -776,7 +776,7 @@ typeof downloadStudyNotes === "function"
 ? h("button", { type: "button", class: "pen-sheet-btn", onclick: downloadStudyNotes }, word("saveNotes"))
 : null;
 const retryMissedBtn =
-needsWorkCount > 0 && tutorAvailable("auto") && typeof retryMissed === "function"
+needsWorkCount > 0 && !graded?.fromUpload && tutorAvailable("auto") && typeof retryMissed === "function" // an upload is not on the page to resend
 ? h("button", { type: "button", class: "pen-retry-missed", onclick: retryMissed }, `${word("retryMissed")} (${needsWorkCount})`)
 : null;
 const practiceWeakBtn =
@@ -1157,14 +1157,14 @@ parsed = parseReply(reply);
 } catch (parseErr) {
 const rawText = typeof reply === "string" ? reply.trim() : "";
 if (!rawText) throw parseErr;
-if (/^(```(json)?\s*)?\{\s*"/.test(rawText)) throw new Error("Claude's reply was cut off"); // JSON that never closed, not prose
+if (/^(```(json)?\s*)?\{\s*"/i.test(rawText)) throw new Error("Claude's reply was cut off"); // JSON that never closed, not prose
 parsed = { markdown: rawText, questions: [], summary: "" };
 }
 const normalized = normalizeGrades(parsed, targetItems.map((it) => it.q));
 const { grades, summary } = normalized;
 const markdown = normalized.markdown || parsed?.markdown || "";
 if (!Object.keys(grades).length && !markdown) throw new Error("Claude's reply was cut off");
-if (Object.keys(grades).length) {
+if (Object.keys(grades).length || retry) {
 for (const it of targetItems) {
 if (grades[it.q.id]) continue;
 const answered = it.inks.length || (it.typed && String(it.typed).trim());
@@ -1937,8 +1937,10 @@ const pts = Math.max(0, Math.min(r.maxPts, Number(r.ptsInput.value) || 0));
 const feedback = r.commentInput.value.trim();
 const nextTime = r.nextInput.value.trim();
 const met = r.rubricChecks.filter((c) => c.cb.checked).map((c) => c.idx);
+const { unchecked, ...prevRest } = prev ?? {};
 nextGrades[r.f.id] = {
-...(prev ?? {}),
+...prevRest,
+...(unchecked && !verdict ? { unchecked } : {}),
 verdict,
 badge: prev?.badge || (!verdict && feedback ? "Teacher note" : ""),
 points: verdict === "correct" ? r.maxPts : verdict === "blank" ? 0 : pts,
@@ -1958,6 +1960,7 @@ graded = {
 grades: nextGrades,
 summary: summaryInput.value.trim(),
 marks: draftMarks,
+...(graded?.fromUpload ? { fromUpload: true } : {}),
 ...(elapsedSeconds > 0 ? { elapsedSeconds } : {}),
 };
 closeManualReview();
@@ -4156,13 +4159,13 @@ parsed = parseReply(reply);
 } catch (parseErr) {
 const rawText = typeof reply === "string" ? reply.trim() : "";
 if (!rawText) throw parseErr;
-if (/^(```(json)?\s*)?\{\s*"/.test(rawText)) throw new Error("Claude's reply was cut off"); // JSON that never closed, not prose
+if (/^(```(json)?\s*)?\{\s*"/i.test(rawText)) throw new Error("Claude's reply was cut off"); // JSON that never closed, not prose
 parsed = { markdown: rawText, questions: [], summary: "" };
 }
 const normalized = normalizeGrades(parsed, items.map((it) => it.q));
 const { grades, summary } = normalized;
 const markdown = normalized.markdown || parsed?.markdown || "";
-graded = { grades, summary, marks: {}, ...(markdown ? { markdown } : {}), ...(elapsedSeconds > 0 ? { elapsedSeconds } : {}) };
+graded = { grades, summary, marks: {}, fromUpload: true, ...(markdown ? { markdown } : {}), ...(elapsedSeconds > 0 ? { elapsedSeconds } : {}) };
 recordAttempt(graded);
 showFeedback();
 save();

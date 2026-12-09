@@ -50,6 +50,17 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
   errors.push(...log.errors);
   await page.context().close();
 }
+// 2b2. An uppercase JSON fence cut off inside its first grade is incomplete too.
+{
+  const { page, log } = await openQuiz(browser, srv, { chat: reply('```JSON\n{"questions":[{"id":"q1","verdict":"cor') });
+  await penWrite(page, "q1");
+  await clickHandIn(page);
+  await waitDone(page);
+  const st = await statusInfo(page);
+  out.upperFenceCutFails = /incomplete/.test(st.status) && (await page.locator(".pen-retry-btn").count()) === 1;
+  errors.push(...log.errors);
+  await page.context().close();
+}
 // 2c. Prose that starts with set notation is feedback, not a cut-off reply.
 {
   const { page, log } = await openQuiz(browser, srv, { chat: reply("{x | x > 0} contains the positive numbers, so your answer holds.") });
@@ -143,6 +154,52 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
   await clickHandIn(page);
   await page.waitForFunction(() => /Now it merges/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
   out.retryKeepsCoaching = await page.evaluate(() => { const g = window.PenSheet.exportState().graded?.grades ?? {}; return g.q1?.verdict === "correct" && /Coaching note/.test(g.q2?.feedback ?? ""); });
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 4d. A prose-only reply to Retry missed keeps the resent answers as Not checked, ready to retry again.
+{
+  const first = { questions: [{ id: "q1", verdict: "incorrect", points: 0, feedback: "Recheck the merge step." }], summary: "" };
+  const { page, log } = await openQuiz(browser, srv, { chat: (r, n) => reply(n === 1 ? first : "Look again at how the two halves merge.")(r) });
+  await penWrite(page, "q1");
+  await penWrite(page, "q2");
+  await clickHandIn(page);
+  await waitDone(page);
+  await page.locator(".pen-retry-missed").first().click();
+  await page.waitForTimeout(300);
+  await penWrite(page, "q1", { dx: 40 });
+  await clickHandIn(page);
+  await page.waitForFunction(() => /two halves merge/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
+  out.proseRetryKeepsUnresolved = await page.evaluate(() => { const g = window.PenSheet.exportState().graded?.grades ?? {}; return Boolean(g.q2?.unchecked) && /Not checked/.test(g.q2?.feedback ?? ""); }) && (await page.locator(".pen-retry-missed").count()) === 1;
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 4e. A teacher's verdict on a skipped answer takes it out of Retry missed.
+{
+  const qs = gradeReply().questions;
+  const { page, log } = await openQuiz(browser, srv, { chat: reply(gradeReply({ questions: [qs[0]] })) });
+  await penWrite(page, "q1");
+  await penWrite(page, "q2");
+  await clickHandIn(page);
+  await waitDone(page);
+  await page.evaluate(() => window.PenSheet.openManualReview());
+  await page.locator('.pen-inline-review[data-for="q2"] select.pen-grader-field').selectOption("correct");
+  await page.locator('.pen-inline-review[data-for="q3"] select.pen-grader-field').selectOption("correct");
+  await page.locator("button.pen-send", { hasText: "Finish & Save Review" }).click();
+  await page.waitForTimeout(300);
+  out.teacherVerdictClearsUnchecked = await page.evaluate(() => { const g = window.PenSheet.exportState().graded?.grades ?? {}; return g.q2?.verdict === "correct" && !g.q2?.unchecked; }) && (await page.locator(".pen-retry-missed").count()) === 0;
+  errors.push(...log.errors);
+  await page.context().close();
+}
+// 4f. Work graded from an uploaded file offers no Retry missed, which would read the empty page.
+{
+  const bad = { questions: [{ id: "q1", verdict: "incorrect", points: 0, feedback: "Recheck the merge step." }], summary: "" };
+  const { page, log } = await openQuiz(browser, srv, { chat: reply(bad) });
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+  await page.locator("input.pen-boox-file").first().setInputFiles({ name: "work.png", mimeType: "image/png", buffer: png });
+  await page.waitForFunction(() => /Recheck the merge step/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
+  out.uploadGraded = /Recheck the merge step/.test(await page.locator("body").innerText());
+  out.uploadNoRetryMissed = out.uploadGraded && (await page.locator(".pen-retry-missed").count()) === 0;
   errors.push(...log.errors);
   await page.context().close();
 }
@@ -263,6 +320,7 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
 const ok =
   out.reviewKeptAfterSave && out.saveNoteShown === 1 && out.truncatedFails && out.truncatedEditable && out.keyRefusedPlain &&
   out.cutInFirstFails && out.cutInFirstEditable && out.endpointRefusedPlain && out.retryOffersSkipped && out.retryReopensSkipped &&
+  out.upperFenceCutFails && out.proseRetryKeepsUnresolved && out.teacherVerdictClearsUnchecked && out.uploadNoRetryMissed &&
   out.braceProseShown && out.rateLimitBusy && out.unauthorizedQuotaRefused && out.retryKeepsCoaching && out.staleDotIgnored && out.hiddenDotIgnored && out.typingPenRemembered &&
   out.skippedSaysNotChecked && out.blankCounted && out.hoverNotRemembered && out.contactRemembered && out.twoFingersNoInk &&
   out.clickThenTypeOk && out.aaKeepsTyping && out.sigmaClickStaysDot.ok && out.phoneTitleWidth > 200 && out.paneLabelWidth > 40 &&
