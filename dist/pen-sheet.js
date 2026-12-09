@@ -189,8 +189,14 @@ interruptInk();
 });
 function markPenSeen() {
 tools.penSeen = true;
+window.dispatchEvent(new CustomEvent("scholar:pen-detected", { detail: { fingerWrote } }));
+}
+let fingerWrote = false; // a finger wrote on this page before the pen turned up
+let stylusRemembered = false;
+function rememberStylus() {
+if (stylusRemembered) return;
+stylusRemembered = true;
 try { localStorage.setItem("pen:stylus", "1"); } catch {}
-window.dispatchEvent(new CustomEvent("scholar:pen-detected"));
 }
 const resizes = (action) => action.type === "space" || action.type === "room" || Boolean(action.grow);
 function erases(e) {
@@ -682,7 +688,10 @@ const isPen = e.pointerType === "pen";
 const isTouch = e.pointerType === "touch";
 if (isPen) {
 lastPenActivity = performance.now();
+if (e.pointerId >= 0) {
 if (!tools.penSeen) markPenSeen();
+if (penContact(e)) rememberStylus();
+}
 if (!penContact(e)) {
 this.hoverPointer = e.pointerId;
 return this.#hover(e);
@@ -695,6 +704,15 @@ const palm = e.width * e.height > PALM_AREA;
 const now = performance.now();
 if (penDown && now - lastPenActivity > 3000) penDown = false;
 const penNearby = penDown || now - lastPenActivity < PALM_GRACE_MS;
+const young = this.active?.kind === "draw" && this.active.pointerType === "touch" && e.timeStamp - this.active.t0 < 350;
+if (young && !palm && !penNearby) {
+const first = this.active;
+this.#cancel({ pointerId: first.pointerId, pointerType: "touch", type: "pointercancel" });
+this.active = { pointerId: e.pointerId, pointerType: e.pointerType, kind: "pan", multi: true, lastY: e.clientY, x0: e.clientX, y0: e.clientY, t0: e.timeStamp };
+this.#capture(e.pointerId);
+e.preventDefault();
+return;
+}
 if (palm || penNearby || this.active) {
 if (this.active?.kind === "pan") this.active.multi = true;
 e.preventDefault();
@@ -735,7 +753,8 @@ this.#repaint(this.#eraseAt(this.active.last));
 } else {
 const p = this.#point(e);
 const stroke = { color: tools.color, size: tools.size, points: [p] };
-this.active = { pointerId: e.pointerId, pointerType: e.pointerType, kind: "draw", stroke, pressure: p[2], hasPressure: isPen, holdAt: p, line: false, lastRawTime: -Infinity };
+this.active = { pointerId: e.pointerId, pointerType: e.pointerType, kind: "draw", stroke, pressure: p[2], hasPressure: isPen, holdAt: p, line: false, lastRawTime: -Infinity, t0: e.timeStamp };
+if (isTouch) fingerWrote = true;
 this.strokes.push(stroke);
 drawStroke(this.ctx, stroke, 0, false);
 this.#requestPresenter();
@@ -4721,7 +4740,7 @@ return (Object.hasOwn(LAYOUTS, layout) && LAYOUTS[layout](text, room)) || textLa
 return { parseVary, rollVary, fillTemplate, problemFigure };
 })();
 const __mod_pen_input = (() => {
-const { h, rich, richMarkdown } = __mod_dom;
+const { h, rich, richMarkdown, toast } = __mod_dom;
 const { FIGURE_OMITTED } = __mod_guidance;
 const { browserStore, keptWrites, orderedStorage, saveLater } = __mod_saving;
 const { InkPad, fingersDraw, tools, typing, isText, makeText, padText, drawStroke } = __mod_ink;
@@ -4790,6 +4809,7 @@ booxUpload: "Upload PDF / PNG",
 booxMaking: "Building worksheet PDF…",
 fingerDraws: "Finger draws",
 fingerScrolls: "Finger scrolls",
+fingersNowScroll: "Stylus found: only the pen writes now, fingers scroll. Menu → Finger scrolls switches back.",
 saved: "Saved in this browser",
 savedWithPage: "Saved with this page",
 unsaved: "This page can't keep your work here: hand in before you close it.",
@@ -7767,7 +7787,10 @@ b.hidden = !firstRef;
 if (firstRef) setText(b, firstRef.getAttribute("title")?.trim() || "Formula Sheet");
 });
 document.querySelectorAll("pen-header").forEach((hdr) => hdr.refreshMeta?.());
-document.querySelectorAll("pen-toolbar .pen-fingers").forEach((b) => (b.textContent = word(fingersDraw() ? "fingerDraws" : "fingerScrolls")));
+document.querySelectorAll("pen-toolbar .pen-fingers").forEach((b) => {
+b.textContent = word(fingersDraw() ? "fingerDraws" : "fingerScrolls");
+b.setAttribute("aria-pressed", String(fingersDraw()));
+});
 document.querySelectorAll("pen-toolbar .pen-swatch").forEach((b) => b.setAttribute("aria-pressed", String(tools.color === b.dataset.color)));
 document.querySelectorAll("pen-toolbar .pen-nib").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.size) === tools.size)));
 const byok = activeByok();
@@ -8001,7 +8024,10 @@ tools.fingers = fingersDraw() ? "scroll" : "draw";
 try { localStorage.setItem("pen:fingers", tools.fingers); } catch {}
 refreshTools();
 };
-window.addEventListener("scholar:pen-detected", () => refreshTools());
+window.addEventListener("scholar:pen-detected", (e) => {
+refreshTools();
+if (e.detail?.fingerWrote && tools.fingers === "auto") toast(word("fingersNowScroll"));
+});
 const clearPad = () => {
 const pad = currentPad();
 if (pad && !pad.readOnly && confirm(word("clearAsk"))) {
