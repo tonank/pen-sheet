@@ -35,7 +35,7 @@ await page.waitForFunction(() => [...document.querySelectorAll("pen-input")].eve
 await write(page, "q1"); await write(page, "q2", 200);
 await page.fill("textarea[name=q3]", "Because the angles add up to 180°.");
 await page.waitForTimeout(200);
-const before = await page.evaluate(() => ({ q1: document.querySelector("[name=q1]").pad.toJSON().strokes?.length ?? JSON.stringify(document.querySelector("[name=q1]").pad.toJSON()).length, q2: JSON.stringify(document.querySelector("[name=q2]").pad.toJSON()).length }));
+const before = await page.evaluate(() => ({ q1: JSON.stringify(document.querySelector("[name=q1]").pad.toJSON().strokes ?? []), q2: JSON.stringify(document.querySelector("[name=q2]").pad.toJSON().strokes ?? []) }));
 const [dl] = await Promise.all([page.waitForEvent("download"), page.evaluate(() => window.PenSheet.downloadBackup())]);
 const pdfPath = here + "work-saved.pdf";
 await dl.saveAs(pdfPath);
@@ -52,7 +52,7 @@ await fresh.evaluate(() => localStorage.clear()); await fresh.reload();
 await fresh.waitForFunction(() => [...document.querySelectorAll("pen-input")].every((p) => p.pad?.laidOutWidth));
 await fresh.locator('input[type=file][accept*="pdf"]').first().setInputFiles(pdfPath);
 await fresh.waitForTimeout(500);
-const after = await fresh.evaluate(() => ({ q1: document.querySelector("[name=q1]").pad.toJSON().strokes?.length ?? JSON.stringify(document.querySelector("[name=q1]").pad.toJSON()).length, q2: JSON.stringify(document.querySelector("[name=q2]").pad.toJSON()).length, q3: document.querySelector("textarea[name=q3]").value, msg: document.body.innerText.match(/Restored[^\n]*/)?.[0] ?? "" }));
+const after = await fresh.evaluate(() => ({ q1: JSON.stringify(document.querySelector("[name=q1]").pad.toJSON().strokes ?? []), q2: JSON.stringify(document.querySelector("[name=q2]").pad.toJSON().strokes ?? []), q3: document.querySelector("textarea[name=q3]").value, msg: document.body.innerText.match(/Restored[^\n]*/)?.[0] ?? "" }));
 console.log("reopened:", JSON.stringify(after));
 // A PDF without saved work is refused with a reason.
 writeFileSync(here + "plain.pdf", "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n");
@@ -72,7 +72,7 @@ const saves = await art.evaluate(() => window.__saves);
 console.log("artifact saves:", JSON.stringify(saves), "page downloads:", pageDownloads);
 await art.close();
 const ok = saved.isPdf && saved.embedded && saved.pages >= 1 && /-work\.pdf$/.test(saved.name) &&
-  after.q1 === before.q1 && after.q2 === before.q2 && after.q3.startsWith("Because") &&
+  before.q1 !== "[]" && before.q2 !== "[]" && after.q1 === before.q1 && after.q2 === before.q2 && after.q3.startsWith("Because") &&
   /no saved work/.test(refused) &&
   saves.length === 2 && saves.every((x) => x.head === "%PDF-" && x.size > 1000) && /-work\.pdf$/.test(saves[0].filename) && pageDownloads === 0;
 console.log("WORKPDF", ok ? "ALL_OK" : "FAIL", "errors", JSON.stringify(errors));
