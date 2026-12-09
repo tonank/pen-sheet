@@ -106,7 +106,7 @@ const penContact = (e) => (e.buttons & 1) !== 0 || e.pressure > 0;
 document.addEventListener("keydown", (e) => {
 const pad = dotPad;
 if (!pad?.lastDot || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || [...e.key].length !== 1 || e.key === " ") return;
-if (tools.tool !== "pen" || performance.now() - pad.lastDot.at > 20000 || !pad.el.isConnected) return;
+if (tools.tool !== "pen" || performance.now() - pad.lastDot.at > 20000 || !pad.el.getClientRects().length) return; // gone or hidden, e.g. another task in full screen
 if (e.target?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
 if (pad.typeFromDot(e.key)) e.preventDefault();
 });

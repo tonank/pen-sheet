@@ -144,6 +144,16 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
   await page.keyboard.press("a");
   await page.waitForTimeout(200);
   out.staleDotIgnored = await page.evaluate(() => !document.querySelector("pen-input[name=q1] textarea") && document.querySelector("pen-input[name=q1]").pad.strokes.length === 1);
+  // A dot on q1, then full screen on q2 by keyboard: the key does not land on the hidden q1.
+  await page.locator("pen-input[name=q1] canvas").first().scrollIntoViewIfNeeded();
+  const q1b = await page.locator("pen-input[name=q1] canvas").first().boundingBox();
+  await page.mouse.click(q1b.x + 300, q1b.y + 60);
+  await page.evaluate(() => window.PenSheet.enterTaskPane("q2"));
+  await page.waitForTimeout(300);
+  await page.keyboard.press("b");
+  await page.waitForTimeout(200);
+  out.hiddenDotIgnored = await page.evaluate(() => !document.querySelector("pen-input[name=q1] textarea") && document.querySelector("pen-input[name=q1]").pad.strokes.length === 2);
+  await page.evaluate(() => window.PenSheet.exitTaskPane());
   const { page: p2, log: log2 } = await openQuiz(browser, srv, { grader: null });
   await p2.evaluate(() => { localStorage.removeItem("pen:stylus"); window.PenSheet.tools.tool = "type"; });
   await p2.locator("pen-input[name=q2] canvas").first().scrollIntoViewIfNeeded();
@@ -242,7 +252,7 @@ const waitDone = (page) => page.waitForFunction(() => document.querySelector(".p
 const ok =
   out.reviewKeptAfterSave && out.saveNoteShown === 1 && out.truncatedFails && out.truncatedEditable && out.keyRefusedPlain &&
   out.cutInFirstFails && out.cutInFirstEditable && out.endpointRefusedPlain && out.retryOffersSkipped && out.retryReopensSkipped &&
-  out.braceProseShown && out.rateLimitBusy && out.retryKeepsCoaching && out.staleDotIgnored && out.typingPenRemembered &&
+  out.braceProseShown && out.rateLimitBusy && out.retryKeepsCoaching && out.staleDotIgnored && out.hiddenDotIgnored && out.typingPenRemembered &&
   out.skippedSaysNotChecked && out.blankCounted && out.hoverNotRemembered && out.contactRemembered && out.twoFingersNoInk &&
   out.clickThenTypeOk && out.aaKeepsTyping && out.sigmaClickStaysDot.ok && out.phoneTitleWidth > 200 && out.paneLabelWidth > 40 &&
   out.booxPaneLabelWidth > 40 && /pen-task-back/.test(out.paneFocus) && out.darkClearsEink === "true,false";
