@@ -1,5 +1,6 @@
 // Regression checks for the swarm polish pass: grading states, fingers, click-to-type, Aa, LaTeX, ∑ clicks, themes, layout.
 import { setup, openQuiz, penWrite, clickHandIn, statusInfo, gradeReply, openAiBody } from "./grade-lib.mjs";
+import { pdfLayerText } from "./pdf-layer.mjs";
 
 const D = process.argv[2]; // the bundle under test; the repo's dist when not given
 const { srv, browser } = await setup(D || undefined);
@@ -273,8 +274,7 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
   const gradedPdf = page.waitForEvent("download");
   await page.getByRole("button", { name: /Save graded work/ }).first().click();
   const pdfPath = await (await gradedPdf).path();
-  const pdfText = pdfPath ? (await import("node:fs")).readFileSync(pdfPath).toString("latin1") : "";
-  out.pdfSaysNotChecked = /Not checked/.test(pdfText.slice(0, pdfText.indexOf("/Type /EmbeddedFile"))); // the visible pages, not the saved work inside
+  out.pdfSaysNotChecked = /Not checked/.test(pdfPath ? pdfLayerText((await import("node:fs")).readFileSync(pdfPath)) : ""); // the pages' text, not the saved work inside
   out.blankCounted = st.verdicts.includes("q3:blank") && st.verdicts.includes("q1:correct") && /4 \/ 7 pts/.test(st.status); // q2 is unchecked, q3 blank counts
   out.needsWorkCountsUnchecked = /\(2\)/.test((await page.locator('.pen-filter-btn[data-filter="needs-work"]').first().textContent().catch(() => "")) ?? "");
   await page.locator("pen-toolbar .pen-nav-btn").first().click(); // the jump is worked out while the navigator is open
@@ -357,8 +357,7 @@ for (const message of ["Claude's usage limit for this account was reached.", "Up
   const uploadPdf = page.waitForEvent("download");
   await page.getByRole("button", { name: /Save graded work/ }).first().click();
   const uploadPdfPath = await (await uploadPdf).path();
-  const uploadPdfText = uploadPdfPath ? (await import("node:fs")).readFileSync(uploadPdfPath).toString("latin1") : "";
-  const uploadPages = uploadPdfText.slice(0, uploadPdfText.indexOf("/Type /EmbeddedFile"));
+  const uploadPages = uploadPdfPath ? pdfLayerText((await import("node:fs")).readFileSync(uploadPdfPath)) : "";
   const q1At = uploadPages.indexOf("[q1]"); // the note would follow the q1 box; the checker page further on may quote feedback
   out.uploadNotesNotOnPage = q1At >= 0 && !uploadPages.slice(q1At, q1At + 400).includes("Recheck the merge step");
   out.uploadNoMisread = out.uploadGraded && /split then merge/.test(await page.locator("body").innerText()) && (await page.locator(".pen-misread").count()) === 0;

@@ -4069,27 +4069,30 @@ if (!head) return null;
 const start = at + WORK_MARK.length + head[0].length;
 return JSON.parse(new TextDecoder().decode(bytes.subarray(start, start + Number(head[1]))));
 }
-// The pages are pictures, so each line drawn on them is also written as invisible text (render mode 3) in Helvetica.
+// The pages are pictures, so each line drawn on them is also written as invisible text (render mode 3).
 // A reader that only extracts a PDF's text, as some AI chats do, still gets the questions, typed answers and checker notes.
-const PDF_TEXT_SUBS = { "→": "->", "←": "<-", "↔": "<->", "≤": "<=", "≥": ">=", "≠": "!=", "≈": "~", "−": "-", "–": "-", "—": "-", "‘": "'", "’": "'", "“": '"', "”": '"', "…": "...", "•": "*", "☐": "[ ]", "☑": "[x]", "✓": "v", "✗": "x", "√": "sqrt", "∞": "inf", "π": "pi", "Δ": "Delta", "⁰": "^0", "⁴": "^4", "⁵": "^5", "⁶": "^6", "⁷": "^7", "⁸": "^8", "⁹": "^9", "ⁿ": "^n" };
-function pdfLatin(str) {
+// The font draws nothing: each code is one UTF-16 unit and its ToUnicode map gives the unit back, so α, ∫ and ≤ survive.
+function pdfHex(str) {
 let out = "";
-for (const ch of String(str)) {
-let c = PDF_TEXT_SUBS[ch] ?? ch;
-if (c.length === 1 && c.charCodeAt(0) > 0xff) c = c.normalize("NFD").replace(/\p{M}/gu, "");
-for (const k of c) {
-const code = k.codePointAt(0);
-out += code < 0x20 || (code >= 0x7f && code < 0xa0) ? " " : code <= 0xff ? k : /\p{L}/u.test(k) ? "?" : "";
+for (let i = 0; i < str.length; i++) {
+const code = str.charCodeAt(i);
+out += (code < 0x20 || (code >= 0x7f && code < 0xa0) ? 0x20 : code).toString(16).padStart(4, "0");
 }
+return out;
 }
-return out.replace(/[\\()]/g, "\\$&");
-}
+// Ranges may only vary in the last byte, so the identity map is one range per high byte.
+const TO_UNICODE = (() => {
+const ranges = Array.from({ length: 256 }, (_, i) => `<${i.toString(16).padStart(2, "0")}00> <${i.toString(16).padStart(2, "0")}ff> <${i.toString(16).padStart(2, "0")}00>`);
+let body = "";
+for (let i = 0; i < ranges.length; i += 100) body += `${Math.min(100, ranges.length - i)} beginbfrange\n${ranges.slice(i, i + 100).join("\n")}\nendbfrange\n`;
+return `/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n${body}endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n`;
+})();
 function pdfTextLayer(texts = []) {
 const k = A4_PT_W / PAGE_W;
 return texts
 .map(({ str, x, y, px }) => {
-const s = pdfLatin(str).trim();
-return s ? `BT 3 Tr /F1 ${(px * k).toFixed(1)} Tf 1 0 0 1 ${(x * k).toFixed(1)} ${((PAGE_H - y) * (A4_PT_H / PAGE_H)).toFixed(1)} Tm (${s}) Tj ET\n` : "";
+const s = String(str).trim();
+return s ? `BT 3 Tr /F1 ${(px * k).toFixed(1)} Tf 1 0 0 1 ${(x * k).toFixed(1)} ${((PAGE_H - y) * (A4_PT_H / PAGE_H)).toFixed(1)} Tm <${pdfHex(s)}> Tj ET\n` : "";
 })
 .join("");
 }
@@ -4106,7 +4109,7 @@ push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
 const n = pages.length;
 const fileSpecId = 3 + n * 3;
 const fontId = 3 + n * 3 + (attachment ? 2 : 0);
-const totalObjs = fontId;
+const totalObjs = fontId + 3;
 const offsets = new Array(totalObjs + 1).fill(0);
 const startObj = (id) => {
 offsets[id] = offset;
@@ -4145,7 +4148,13 @@ push(attachment);
 push("\nendstream\nendobj\n");
 }
 startObj(fontId);
-push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n");
+push(`<< /Type /Font /Subtype /Type0 /BaseFont /GlyphLessFont /Encoding /Identity-H /DescendantFonts [${fontId + 1} 0 R] /ToUnicode ${fontId + 3} 0 R >>\nendobj\n`);
+startObj(fontId + 1);
+push(`<< /Type /Font /Subtype /CIDFontType2 /BaseFont /GlyphLessFont /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${fontId + 2} 0 R /CIDToGIDMap /Identity /DW 500 >>\nendobj\n`);
+startObj(fontId + 2);
+push("<< /Type /FontDescriptor /FontName /GlyphLessFont /Flags 5 /FontBBox [0 0 500 1000] /ItalicAngle 0 /Ascent 1000 /Descent 0 /CapHeight 1000 /StemV 80 >>\nendobj\n");
+startObj(fontId + 3);
+push(`<< /Length ${TO_UNICODE.length} >>\nstream\n${TO_UNICODE}endstream\nendobj\n`);
 const xrefOffset = offset;
 push(`xref\n0 ${totalObjs + 1}\n0000000000 65535 f \n`);
 for (let id = 1; id <= totalObjs; id++) {

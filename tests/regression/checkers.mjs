@@ -4,6 +4,7 @@ import { CHROME, HERE } from "./env.mjs";
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 import { serve } from "./serve.mjs";
+import { pdfLayerText } from "./pdf-layer.mjs";
 const bundle = process.argv[2];
 const here = HERE + "/";
 const srv = await serve({ "/": here + "checkers.html", "/pen-sheet.js": bundle });
@@ -34,7 +35,7 @@ async function open(grader, routes = {}) {
     for (let i = 1; i <= 12; i++) await page.mouse.move(box.x + 50 + i * 12, box.y + 50 + (i % 3) * 10);
     await page.mouse.up();
   }
-  await page.fill("textarea[name=q3]", "So range scans walk the leaves → no climbing back up.");
+  await page.fill("textarea[name=q3]", "So range scans walk the leaves → no climbing back up (α ≤ β).");
   await page.waitForTimeout(250);
   return { page, context, calls };
 }
@@ -103,7 +104,7 @@ const json = (body, status = 200) => (route) => route.fulfill({ status, contentT
   await dl.saveAs(pdfPath);
   const bytes = readFileSync(pdfPath);
   const text = bytes.toString("latin1");
-  const layer = [...text.matchAll(/Tm \(((?:\\.|[^\\)])*)\) Tj ET/g)].map((m) => m[1].replace(/\\(.)/g, "$1")).join("\n");
+  const layer = pdfLayerText(bytes);
   // Every xref offset points at its object.
   const xrefAt = Number(/startxref\n(\d+)/.exec(text)[1]);
   const rows = text.slice(xrefAt).split("\n").slice(3).filter((l) => /^\d{10} 00000 n $/.test(l));
@@ -112,7 +113,7 @@ const json = (body, status = 200) => (route) => route.fulfill({ status, contentT
     cardVisible: true,
     msgNamesGrok: /Grok/.test(msg),
     prompt: { author: prompt.includes("MARKER-AUTHOR"), criteria: /Criteria: 1\) Final order; 2\) Evictions listed/.test(prompt), total: /total score out of 10/.test(prompt), typed: prompt.includes("So range scans walk the leaves"), questions: /### q1 · LRU trace · 6 points/.test(prompt) },
-    pdf: { font: text.includes("/BaseFont /Helvetica /Encoding /WinAnsiEncoding"), checker: layer.includes('For the checker: "Cache Check"'), author: layer.includes("MARKER-AUTHOR"), question: layer.includes("Trace put(A) put(B) get(A) with capacity 2 -> final order <= 2 items."), typed: layer.includes("So range scans walk the leaves -> no climbing back up."), embedded: text.includes("pen-sheet-work.json"), xrefOk, rows: rows.length },
+    pdf: { font: text.includes("/Encoding /Identity-H") && text.includes("/ToUnicode"), checker: layer.includes('For the checker: "Cache Check"'), author: layer.includes("MARKER-AUTHOR"), question: layer.includes("Trace put(A) put(B) get(A) with capacity 2 → final order ≤ 2 items."), typed: layer.includes("So range scans walk the leaves → no climbing back up (α ≤ β)."), embedded: text.includes("pen-sheet-work.json"), xrefOk, rows: rows.length },
   };
   // The saved PDF still reopens in the quiz.
   const fresh = await context.newPage();
