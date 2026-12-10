@@ -3,6 +3,7 @@ import { CHROME, HERE } from "./env.mjs";
 import { chromium } from "playwright-core";
 import { writeFileSync, readFileSync } from "node:fs";
 import { serve } from "./serve.mjs";
+import { pdfLayerText } from "./pdf-layer.mjs";
 const here = HERE + "/";
 const srv = await serve({ "/": here + "sample.html", "/work.html": here + "workpdf.html", "/pen-sheet.js": process.argv[2] });
 const browser = await chromium.launch({ executablePath: CHROME });
@@ -26,7 +27,7 @@ await page.waitForSelector("[data-verdict]");
 const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /Save graded work/ }).first().click()]);
 await dl.saveAs(here + "graded.pdf");
 const bytes = readFileSync(here + "graded.pdf"); const text = bytes.toString("latin1");
-const pagesText = text.slice(0, text.indexOf("/Type /EmbeddedFile")); // the visible pages, not the saved work inside
+const pagesText = pdfLayerText(bytes); // the pages' text, not the saved work inside
 const commentsShown = pagesText.includes("Nicely done.") && pagesText.includes("Check the units: area is in square metres.");
 console.log("comments on the pages:", commentsShown);
 const m = /\/Filter \/DCTDecode \/Length (\d+) >>\nstream\n/.exec(text);
@@ -60,9 +61,8 @@ const anyway = typed.getByRole("button", { name: /anyway/i });
 if (await anyway.count()) await anyway.first().click();
 await typed.waitForSelector("[data-verdict]");
 const [tdl] = await Promise.all([typed.waitForEvent("download"), typed.getByRole("button", { name: /Save graded work/ }).first().click()]);
-const tText = readFileSync(await tdl.path()).toString("latin1");
 // The note right under the typed answer; the checker page further on quotes the feedback too.
-const tPages = tText.slice(0, tText.indexOf("/Type /EmbeddedFile"));
+const tPages = pdfLayerText(readFileSync(await tdl.path()));
 const tAt = tPages.indexOf("180 degrees");
 const typedNotChecked = tAt >= 0 && tPages.slice(tAt, tAt + 400).includes("Not checked");
 console.log("typed answer says Not checked:", typedNotChecked);
