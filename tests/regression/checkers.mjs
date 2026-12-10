@@ -35,7 +35,7 @@ async function open(grader, routes = {}) {
     for (let i = 1; i <= 12; i++) await page.mouse.move(box.x + 50 + i * 12, box.y + 50 + (i % 3) * 10);
     await page.mouse.up();
   }
-  await page.fill("textarea[name=q3]", "So range scans walk the leaves → no climbing back up (α ≤ β).");
+  await page.fill("textarea[name=q3]", "So range scans walk the leaves → no climbing back up (α ≤ β, 𝑥 ∈ ℝ).");
   await page.waitForTimeout(250);
   return { page, context, calls };
 }
@@ -113,7 +113,7 @@ const json = (body, status = 200) => (route) => route.fulfill({ status, contentT
     cardVisible: true,
     msgNamesGrok: /Grok/.test(msg),
     prompt: { author: prompt.includes("MARKER-AUTHOR"), criteria: /Criteria: 1\) Final order; 2\) Evictions listed/.test(prompt), total: /total score out of 10/.test(prompt), typed: prompt.includes("So range scans walk the leaves"), questions: /### q1 · LRU trace · 6 points/.test(prompt) },
-    pdf: { font: text.includes("/Encoding /Identity-H") && text.includes("/ToUnicode"), checker: layer.includes('For the checker: "Cache Check"'), author: layer.includes("MARKER-AUTHOR"), question: layer.includes("Trace put(A) put(B) get(A) with capacity 2 → final order ≤ 2 items."), typed: layer.includes("So range scans walk the leaves → no climbing back up (α ≤ β)."), embedded: text.includes("pen-sheet-work.json"), xrefOk, rows: rows.length },
+    pdf: { font: text.includes("/Encoding /Identity-H") && text.includes("/ToUnicode"), checker: layer.includes('For the checker: "Cache Check"'), author: layer.includes("MARKER-AUTHOR"), question: layer.includes("Trace put(A) put(B) get(A) with capacity 2 → final order ≤ 2 items."), typed: layer.includes("So range scans walk the leaves → no climbing back up (α ≤ β, 𝑥 ∈ ℝ)."), embedded: text.includes("pen-sheet-work.json"), xrefOk, rows: rows.length },
   };
   // The saved PDF still reopens in the quiz.
   const fresh = await context.newPage();
