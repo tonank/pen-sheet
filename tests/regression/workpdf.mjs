@@ -3,6 +3,7 @@ import { CHROME, HERE } from "./env.mjs";
 import { chromium } from "playwright-core";
 import { writeFileSync, readFileSync } from "node:fs";
 import { serve } from "./serve.mjs";
+import { pdfLayer } from "./pdf-layer.mjs";
 const bundle = process.argv[2];
 const here = HERE + "/";
 const srv = await serve({ "/": here + "workpdf.html", "/pen-sheet.js": bundle });
@@ -71,9 +72,22 @@ await art.waitForTimeout(300);
 const saves = await art.evaluate(() => window.__saves);
 console.log("artifact saves:", JSON.stringify(saves), "page downloads:", pageDownloads);
 await art.close();
+// 4. A typed answer longer than a page continues on the next page; no line is drawn below the bottom margin.
+const long = await open(false);
+await long.evaluate(() => localStorage.clear()); await long.reload();
+await long.waitForFunction(() => [...document.querySelectorAll("pen-input")].every((p) => p.pad?.laidOutWidth));
+await long.fill("textarea[name=q3]", Array.from({ length: 80 }, (_, i) => `Step ${i + 1}: the angles still add up.`).join("\n"));
+await long.waitForTimeout(200);
+const [ldl] = await Promise.all([long.waitForEvent("download"), long.evaluate(() => window.PenSheet.downloadBackup())]);
+const layer = pdfLayer(readFileSync(await ldl.path()));
+const steps = layer.filter((l) => /^Step \d+:/.test(l.text));
+const paged = { steps: steps.length, lowest: Math.min(...steps.map((l) => l.y)) };
+console.log("long answer:", JSON.stringify(paged));
+await long.close();
 const ok = saved.isPdf && saved.embedded && saved.pages >= 1 && /-work\.pdf$/.test(saved.name) &&
   before.q1 !== "[]" && before.q2 !== "[]" && after.q1 === before.q1 && after.q2 === before.q2 && after.q3.startsWith("Because") &&
   /no saved work/.test(refused) &&
-  saves.length === 2 && saves.every((x) => x.head === "%PDF-" && x.size > 1000) && /-work\.pdf$/.test(saves[0].filename) && pageDownloads === 0;
+  saves.length === 2 && saves.every((x) => x.head === "%PDF-" && x.size > 1000) && /-work\.pdf$/.test(saves[0].filename) && pageDownloads === 0 &&
+  paged.steps >= 80 && paged.lowest > 20; // the checker page quotes the answer again
 console.log("WORKPDF", ok ? "ALL_OK" : "FAIL", "errors", JSON.stringify(errors));
 await browser.close(); srv.close();
