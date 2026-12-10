@@ -253,6 +253,16 @@ return pages[pages.length - 1];
 };
 let cur = makePage(1);
 const bottomLimit = PAGE_H - MARGIN - 30;
+// Draws wrapped lines from cur.y down, continuing on a new page when the next line would cross the bottom margin.
+const writeLines = (lines, font, color, { x = MARGIN, step = 28, base = 20 } = {}) => {
+for (const line of lines) {
+if (cur.y + step > bottomLimit) cur = makePage(pages.length + 1);
+cur.ctx.fillStyle = color;
+cur.ctx.font = font;
+if (line) cur.ctx.fillText(line, x, cur.y + base);
+cur.y += step;
+}
+};
 for (let i = 0; i < fields.length; i++) {
 const f = fields[i];
 const ptsBadge = Number(f.points) > 0 ? `[${f.points} pt${Number(f.points) === 1 ? "" : "s"}]` : "";
@@ -348,15 +358,10 @@ ctx.drawImage(inkImg, MARGIN + 8, y + 8, Math.round(inkImg.naturalWidth * scale)
 ctx.fillStyle = "#666666";
 ctx.font = "16px ui-monospace, monospace";
 ctx.fillText(`[${f.name}]`, MARGIN + 10, y + boxH - 10);
-cur.y = y + boxH + 34;
-if (f.note) {
-ctx.fillStyle = "#b91c1c";
-for (const line of wrapLines(ctx, f.note, "20px system-ui, sans-serif", INNER_W)) {
-ctx.fillText(line, MARGIN, cur.y - 4);
-cur.y += 28;
-}
-cur.y += 6;
-}
+cur.y = y + boxH + 10;
+const noteLines = f.note ? wrapLines(ctx, f.note, "20px system-ui, sans-serif", INNER_W) : [];
+writeLines(noteLines, "20px system-ui, sans-serif", "#b91c1c");
+cur.y += noteLines.length ? 30 : 24;
 }
 for (const t of typedAnswers) {
 const lines = wrapLines(cur.ctx, t.value, "21px system-ui, sans-serif", INNER_W);
@@ -364,32 +369,11 @@ const promptLines = t.prompt ? wrapLines(cur.ctx, t.prompt, "21px system-ui, san
 const noteLines = t.note ? wrapLines(cur.ctx, t.note, "20px system-ui, sans-serif", INNER_W) : [];
 const need = 32 + (promptLines.length + lines.length + noteLines.length) * 28 + 30;
 if (cur.y + need > bottomLimit && cur.y > MARGIN + 140) cur = makePage(pages.length + 1);
-const { ctx } = cur;
-ctx.fillStyle = "#000000";
-ctx.font = "bold 22px system-ui, sans-serif";
-ctx.fillText(t.label, MARGIN, cur.y + 22);
-cur.y += 32;
-ctx.fillStyle = "#111111";
-ctx.font = "21px system-ui, sans-serif";
-for (const line of promptLines) {
-ctx.fillText(line, MARGIN, cur.y + 20);
-cur.y += 28;
-}
+writeLines([t.label], "bold 22px system-ui, sans-serif", "#000000", { step: 32, base: 22 });
+writeLines(promptLines, "21px system-ui, sans-serif", "#111111");
 cur.y += promptLines.length ? 6 : 0;
-ctx.fillStyle = "#1d4ed8";
-ctx.font = "21px system-ui, sans-serif";
-for (const line of lines) {
-ctx.fillText(line, MARGIN + 12, cur.y + 20);
-cur.y += 28;
-}
-if (t.note) {
-ctx.fillStyle = "#b91c1c";
-ctx.font = "20px system-ui, sans-serif";
-for (const line of wrapLines(ctx, t.note, "20px system-ui, sans-serif", INNER_W)) {
-ctx.fillText(line, MARGIN, cur.y + 24);
-cur.y += 28;
-}
-}
+writeLines(lines, "21px system-ui, sans-serif", "#1d4ed8", { x: MARGIN + 12 });
+writeLines(noteLines, "20px system-ui, sans-serif", "#b91c1c", { base: 24 });
 cur.y += 24;
 }
 if (checker) {
@@ -400,13 +384,7 @@ const font = heading ? "bold 22px system-ui, sans-serif" : "18px system-ui, sans
 const step = heading ? 32 : 25;
 if (heading && cur.y > MARGIN + 60) cur.y += 10;
 const lines = para.trim() ? wrapLines(cur.ctx, para.slice(heading ? heading[0].length : 0), font, INNER_W) : [""];
-for (const line of lines) {
-if (cur.y + step > bottomLimit) cur = makePage(pages.length + 1);
-cur.ctx.fillStyle = heading ? "#000000" : "#222222";
-cur.ctx.font = font;
-cur.ctx.fillText(line, MARGIN, cur.y + step - 8);
-cur.y += step;
-}
+writeLines(lines, font, heading ? "#000000" : "#222222", { step, base: step - 8 });
 }
 }
 for (let p = 0; p < pages.length; p++) {
