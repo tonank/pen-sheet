@@ -33,28 +33,37 @@ return JSON.parse(new TextDecoder().decode(bytes.subarray(start, start + Number(
 }
 // The pages are pictures, so each line drawn on them is also written as invisible text (render mode 3).
 // A reader that only extracts a PDF's text, as some AI chats do, still gets the questions, typed answers and checker notes.
-// The font draws nothing: each code is one UTF-16 unit and its ToUnicode map gives the unit back, so α, ∫ and ≤ survive.
-function pdfHex(str) {
+// The font draws nothing. A character up to U+FFFF is its own two-byte code, and the ToUnicode map gives it back,
+// so α, ∫ and ≤ survive. A character beyond, like 𝑥, gets a code from the surrogate block, which no character
+// uses alone, and the map gives back its whole surrogate pair.
+const hex4 = (n) => n.toString(16).padStart(4, "0");
+function pdfHex(str, astral) {
 let out = "";
-for (let i = 0; i < str.length; i++) {
-const code = str.charCodeAt(i);
-out += (code < 0x20 || (code >= 0x7f && code < 0xa0) ? 0x20 : code).toString(16).padStart(4, "0");
+for (const ch of str) {
+const cp = ch.codePointAt(0);
+let code = cp < 0x20 || (cp >= 0x7f && cp < 0xa0) ? 0x20 : cp;
+if (cp > 0xffff) {
+if (!astral.has(ch) && astral.size < 0x800) astral.set(ch, 0xd800 + astral.size);
+code = astral.get(ch) ?? 0xfffd;
+} else if (cp >= 0xd800 && cp <= 0xdfff) code = 0xfffd;
+out += hex4(code);
 }
 return out;
 }
-// Ranges may only vary in the last byte, so the identity map is one range per high byte.
-const TO_UNICODE = (() => {
-const ranges = Array.from({ length: 256 }, (_, i) => `<${i.toString(16).padStart(2, "0")}00> <${i.toString(16).padStart(2, "0")}ff> <${i.toString(16).padStart(2, "0")}00>`);
-let body = "";
-for (let i = 0; i < ranges.length; i += 100) body += `${Math.min(100, ranges.length - i)} beginbfrange\n${ranges.slice(i, i + 100).join("\n")}\nendbfrange\n`;
-return `/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n${body}endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n`;
-})();
-function pdfTextLayer(texts = []) {
+// A CMap section holds at most 100 entries, and a range may only vary in its last byte.
+function toUnicodeCMap(astral) {
+const block = (kind, entries) => entries.reduce((acc, _, i) => (i % 100 ? acc : acc + `${Math.min(100, entries.length - i)} begin${kind}\n${entries.slice(i, i + 100).join("\n")}\nend${kind}\n`), "");
+const ranges = [];
+for (let hi = 0; hi < 0x100; hi++) if (hi < 0xd8 || hi > 0xdf) ranges.push(`<${hex4(hi << 8)}> <${hex4((hi << 8) | 0xff)}> <${hex4(hi << 8)}>`);
+const chars = [...astral].map(([ch, code]) => `<${hex4(code)}> <${hex4(ch.charCodeAt(0))}${hex4(ch.charCodeAt(1))}>`);
+return `/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n${block("bfrange", ranges)}${block("bfchar", chars)}endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n`;
+}
+function pdfTextLayer(texts, astral) {
 const k = A4_PT_W / PAGE_W;
 return texts
 .map(({ str, x, y, px }) => {
 const s = String(str).trim();
-return s ? `BT 3 Tr /F1 ${(px * k).toFixed(1)} Tf 1 0 0 1 ${(x * k).toFixed(1)} ${((PAGE_H - y) * (A4_PT_H / PAGE_H)).toFixed(1)} Tm <${pdfHex(s)}> Tj ET\n` : "";
+return s ? `BT 3 Tr /F1 ${(px * k).toFixed(1)} Tf 1 0 0 1 ${(x * k).toFixed(1)} ${((PAGE_H - y) * (A4_PT_H / PAGE_H)).toFixed(1)} Tm <${pdfHex(s, astral)}> Tj ET\n` : "";
 })
 .join("");
 }
@@ -73,6 +82,7 @@ const fileSpecId = 3 + n * 3;
 const fontId = 3 + n * 3 + (attachment ? 2 : 0);
 const totalObjs = fontId + 3;
 const offsets = new Array(totalObjs + 1).fill(0);
+const astral = new Map(); // characters beyond U+FFFF and their codes, shared by every page's text
 const startObj = (id) => {
 offsets[id] = offset;
 push(`${id} 0 obj\n`);
@@ -93,7 +103,7 @@ push(
 );
 push(bytes);
 push("\nendstream\nendobj\n");
-const streamStr = `q\n${A4_PT_W.toFixed(2)} 0 0 ${A4_PT_H.toFixed(2)} 0 0 cm\n/Im${i} Do\nQ\n${pdfTextLayer(texts)}`;
+const streamStr = `q\n${A4_PT_W.toFixed(2)} 0 0 ${A4_PT_H.toFixed(2)} 0 0 cm\n/Im${i} Do\nQ\n${pdfTextLayer(texts ?? [], astral)}`;
 startObj(contentId);
 push(`<< /Length ${streamStr.length} >>\nstream\n${streamStr}endstream\nendobj\n`);
 startObj(pageId);
@@ -116,7 +126,8 @@ push(`<< /Type /Font /Subtype /CIDFontType2 /BaseFont /GlyphLessFont /CIDSystemI
 startObj(fontId + 2);
 push("<< /Type /FontDescriptor /FontName /GlyphLessFont /Flags 5 /FontBBox [0 0 500 1000] /ItalicAngle 0 /Ascent 1000 /Descent 0 /CapHeight 1000 /StemV 80 >>\nendobj\n");
 startObj(fontId + 3);
-push(`<< /Length ${TO_UNICODE.length} >>\nstream\n${TO_UNICODE}endstream\nendobj\n`);
+const cmap = toUnicodeCMap(astral);
+push(`<< /Length ${cmap.length} >>\nstream\n${cmap}endstream\nendobj\n`);
 const xrefOffset = offset;
 push(`xref\n0 ${totalObjs + 1}\n0000000000 65535 f \n`);
 for (let id = 1; id <= totalObjs; id++) {
