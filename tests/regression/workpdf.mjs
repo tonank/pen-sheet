@@ -80,14 +80,15 @@ await long.fill("textarea[name=q3]", Array.from({ length: 80 }, (_, i) => `Step 
 await long.waitForTimeout(200);
 const [ldl] = await Promise.all([long.waitForEvent("download"), long.evaluate(() => window.PenSheet.downloadBackup())]);
 const layer = pdfLayer(readFileSync(await ldl.path()));
-const steps = layer.filter((l) => /^Step \d+:/.test(l.text));
-const paged = { steps: steps.length, lowest: Math.min(...steps.map((l) => l.y)) };
+const checkerAt = layer.findIndex((l) => l.text.startsWith("For the checker")); // that page quotes the answer again
+const steps = layer.slice(0, checkerAt < 0 ? layer.length : checkerAt).filter((l) => /^Step \d+:/.test(l.text));
+const paged = { inOrder: steps.map((l) => Number(/\d+/.exec(l.text)[0])).join() === Array.from({ length: 80 }, (_, i) => i + 1).join(), lowest: Math.min(...steps.map((l) => l.y)) };
 console.log("long answer:", JSON.stringify(paged));
 await long.close();
 const ok = saved.isPdf && saved.embedded && saved.pages >= 1 && /-work\.pdf$/.test(saved.name) &&
   before.q1 !== "[]" && before.q2 !== "[]" && after.q1 === before.q1 && after.q2 === before.q2 && after.q3.startsWith("Because") &&
   /no saved work/.test(refused) &&
   saves.length === 2 && saves.every((x) => x.head === "%PDF-" && x.size > 1000) && /-work\.pdf$/.test(saves[0].filename) && pageDownloads === 0 &&
-  paged.steps >= 80 && paged.lowest > 20; // the checker page quotes the answer again
+  paged.inOrder && paged.lowest > 20;
 console.log("WORKPDF", ok ? "ALL_OK" : "FAIL", "errors", JSON.stringify(errors));
 await browser.close(); srv.close();
