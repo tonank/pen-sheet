@@ -1,4 +1,5 @@
 node_modules/
+.beads.gate.lock*
 *.log
 __pycache__/
 *.pyc
