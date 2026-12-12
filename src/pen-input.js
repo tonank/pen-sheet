@@ -4347,8 +4347,7 @@ refreshTools();
 }
 const PenSheet = {
 async flushSave() {
-if (storageWorks === false) saver.now();
-await saver.flush();
+await saver.flush(storageWorks === false);
 return storageWorks !== false;
 },
 handIn,

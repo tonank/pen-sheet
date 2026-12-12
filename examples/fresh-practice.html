@@ -135,7 +135,8 @@
   </section>
 
   <pen-submit prompt="Coach written methods. Check place value, carries and exchanges before the final answer.">Hand in for coaching</pen-submit>
-  <p class="edition-link"><a id="edition" href="?edition=6">Open the original six-question worksheet and its saved work</a></p>
+  <!-- If a browser follows a modified click instead of downloading, keep this worksheet open. -->
+  <p class="edition-link"><a id="edition" href="?edition=6" target="_blank" rel="noopener">Open the original six-question worksheet and its saved work</a></p>
   <script>
     // The title and path identify saved work. Select the roster before the elements connect.
     if (new URLSearchParams(location.search).get("edition") === "6") {

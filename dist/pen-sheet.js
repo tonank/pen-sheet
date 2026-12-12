@@ -4015,14 +4015,17 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
 window.addEventListener("pagehide", leaving);
 return {
 now,
-async flush() {
+async flush(retry = false) {
 // A slow write can overlap a new stroke or a later autosave.
 let current;
 do {
-if (waiting) now();
+// A visible stroke or erasure is only committed when the pointer lifts.
+while (writing()) await new Promise((resolve) => setTimeout(resolve, RECHECK_MS));
+if (waiting || retry) now();
+retry = false;
 current = pending;
 await current;
-} while (waiting || current !== pending);
+} while (writing() || waiting || current !== pending);
 },
 save() {
 clearTimeout(timer);
@@ -9190,8 +9193,7 @@ refreshTools();
 }
 const PenSheet = {
 async flushSave() {
-if (storageWorks === false) saver.now();
-await saver.flush();
+await saver.flush(storageWorks === false);
 return storageWorks !== false;
 },
 handIn,
