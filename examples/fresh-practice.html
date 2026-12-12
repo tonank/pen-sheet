@@ -3,12 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Written Methods Practice</title>
+  <title>Written Methods Practice · 7 questions</title>
   <style>
     body { max-width: 820px; margin: 0 auto; padding: 0 1rem 3rem; font-family: system-ui, -apple-system, sans-serif; line-height: 1.55; background: #fff; color: #000; }
     section { margin: 1.35rem 0; }
     h2 { font-size: 1.06rem; margin: 0 0 0.3rem; }
     p { margin: 0.25rem 0 0.5rem; }
+    .pen-task-pane .edition-link { display: none; }
   </style>
 </head>
 <body>
@@ -134,6 +135,17 @@
   </section>
 
   <pen-submit prompt="Coach written methods. Check place value, carries and exchanges before the final answer.">Hand in for coaching</pen-submit>
+  <p class="edition-link"><a id="edition" href="?edition=6">Open the original six-question worksheet and its saved work</a></p>
+  <script>
+    // The title and path identify saved work. Select the roster before the elements connect.
+    if (new URLSearchParams(location.search).get("edition") === "6") {
+      document.title = "Written Methods Practice";
+      document.querySelector('pen-input[name="q7"]').closest("section").remove();
+      const link = document.getElementById("edition");
+      link.href = "?edition=7";
+      link.textContent = "Open the seven-question worksheet";
+    }
+  </script>
   <script src="../dist/pen-sheet.js"></script>
 </body>
 </html>
