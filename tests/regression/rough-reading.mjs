@@ -40,7 +40,7 @@ try {
       window.PenSheet.configure({ mode, grader: ({ content, submission }) => {
         window.requestText = content.map(b => b.text).join(" ");
         if (submission.dispute) return JSON.stringify({ questions: [{ id: "q1", readAs: "42", verdict: "correct" }] });
-        return JSON.stringify({ questions: [
+        return JSON.stringify({ summary: "Score was 1/2", [submission.files ? "report" : "markdown"]: "Question one was wrong", questions: [
           { id: "q1", ...(mode === "strict" ? { readUnsure: true, readAs: "47" } : { readAs: "4[?]" }),
             verdict: "incorrect", feedback: "You got this wrong.", marks: [{ image: "q1", kind: "cross", x: 0.4, y: 0.5 }] },
           { id: "q2", readAs: "[?] crossed out, then 12", readUnsure: false, verdict: "correct" },
@@ -55,6 +55,13 @@ try {
     assert.equal(result.grades.q1.verdict, "");
     assert.deepEqual(result.marks.q1, []);
     assert.equal(result.grades.q2.verdict, "correct");
+    const checkNarrative = async review => {
+      assert.equal(review.summary, "");
+      assert.equal(review.markdown || "", "");
+      assert.doesNotMatch(await page.locator("body").innerText(), /Score was 1\/2|Question one was wrong/);
+      assert.doesNotMatch(await page.evaluate(() => window.PenSheet.studyNotes()), /Score was 1\/2|Question one was wrong/);
+    };
+    await checkNarrative(result);
     assert.match(await page.evaluate(() => window.requestText), /readUnsure/);
     const feedback = page.locator('.pen-feedback[data-for="q1"]');
     assert.match(await feedback.innerText(), /not checked/i);
@@ -65,6 +72,13 @@ try {
     await feedback.locator("button[type=submit]").click();
     await page.waitForSelector('.pen-feedback[data-for="q1"][data-verdict="correct"]');
     assert.match(await page.locator(".pen-score-pill").first().innerText(), /2 \/ 2/);
+    const upload = await page.evaluate(async () => {
+      const blob = await new Promise(resolve => document.createElement("canvas").toBlob(resolve));
+      return window.PenSheet.gradeFiles([new File([blob], "work.png", { type: "image/png" })]);
+    });
+    assert.equal(upload.fromUpload, true);
+    assert.equal(upload.grades.q1.unchecked, true);
+    await checkNarrative(upload);
     assert.deepEqual(errors, []);
     await page.close();
   }

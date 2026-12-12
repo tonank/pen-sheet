@@ -967,6 +967,7 @@ const list = Array.isArray(reply?.questions)
 : [];
 const byId = new Map(list.map((g) => [String(g?.id), g]));
 const grades = {};
+let withheldScore = false;
 for (const q of questions) {
 const g = byId.get(String(q.id));
 if (!g) continue;
@@ -974,6 +975,7 @@ const readAs = typeof g.readAs === "string" ? g.readAs.trim() : "";
 // Older graders only mark unreadable characters. An explicit false means
 // the ambiguity was incidental (for example a crossed-out calculation).
 if (g.readUnsure === true || (g.readUnsure !== false && readAs.includes("[?]"))) {
+if (g.verdict || g.points != null) withheldScore = true;
 const feedback = "Not checked. I couldn't read this confidently. Please clarify the unclear part or rewrite it.";
 grades[q.id] = { verdict: "", badge: "", points: 0, unchecked: true, readUnsure: true,
 readAs: readAs || "[?]", feedback, comment: feedback, marks: [], ideas: [] };
@@ -1019,6 +1021,9 @@ ideas:
 marks: Array.isArray(g.marks) ? g.marks.filter((m) => m && typeof m === "object") : [],
 };
 }
+// A grader that scored unreadable ink may have counted it anywhere in
+// the whole-sheet prose. Keep the reliable per-question feedback instead.
+if (withheldScore) return { grades, summary: "", markdown: "" };
 const summary = typeof reply?.summary === "string" ? reply.summary.trim() : "";
 const markdown = typeof reply?.markdown === "string" ? reply.markdown.trim() : typeof reply?.report === "string" ? reply.report.trim() : "";
 return { grades, summary, markdown };

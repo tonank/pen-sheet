@@ -3818,6 +3818,7 @@ const list = Array.isArray(reply?.questions)
 : [];
 const byId = new Map(list.map((g) => [String(g?.id), g]));
 const grades = {};
+let withheldScore = false;
 for (const q of questions) {
 const g = byId.get(String(q.id));
 if (!g) continue;
@@ -3825,6 +3826,7 @@ const readAs = typeof g.readAs === "string" ? g.readAs.trim() : "";
 // Older graders only mark unreadable characters. An explicit false means
 // the ambiguity was incidental (for example a crossed-out calculation).
 if (g.readUnsure === true || (g.readUnsure !== false && readAs.includes("[?]"))) {
+if (g.verdict || g.points != null) withheldScore = true;
 const feedback = "Not checked. I couldn't read this confidently. Please clarify the unclear part or rewrite it.";
 grades[q.id] = { verdict: "", badge: "", points: 0, unchecked: true, readUnsure: true,
 readAs: readAs || "[?]", feedback, comment: feedback, marks: [], ideas: [] };
@@ -3870,6 +3872,9 @@ ideas:
 marks: Array.isArray(g.marks) ? g.marks.filter((m) => m && typeof m === "object") : [],
 };
 }
+// A grader that scored unreadable ink may have counted it anywhere in
+// the whole-sheet prose. Keep the reliable per-question feedback instead.
+if (withheldScore) return { grades, summary: "", markdown: "" };
 const summary = typeof reply?.summary === "string" ? reply.summary.trim() : "";
 const markdown = typeof reply?.markdown === "string" ? reply.markdown.trim() : typeof reply?.report === "string" ? reply.report.trim() : "";
 return { grades, summary, markdown };
@@ -6103,7 +6108,7 @@ parsed = { markdown: rawText, questions: [], summary: "" };
 }
 const normalized = normalizeGrades(parsed, targetItems.map((it) => it.q));
 const { grades, summary } = normalized;
-const markdown = coachingOf(normalized, parsed, reply);
+const markdown = coachingOf(normalized, reply);
 if (Object.keys(grades).length || retry) {
 for (const it of targetItems) {
 if (Object.hasOwn(grades, it.q.id)) continue;
@@ -6142,8 +6147,8 @@ return null;
 const looksStructured = (raw) => /^```json\s*\{|^(```\s*)?\{\s*"|^(```(json)?\s*)?\{\s*\}\s*(```)?$/i.test(raw);
 // The coaching text of a reply: its Markdown, or the reply itself when it is prose with no grades.
 // A structured reply with no grades, Markdown or summary (an empty object too) was cut off.
-function coachingOf(normalized, parsed, reply) {
-const markdown = normalized.markdown || parsed?.markdown || "";
+function coachingOf(normalized, reply) {
+const markdown = normalized.markdown;
 if (markdown || normalized.summary || Object.keys(normalized.grades).length) return markdown;
 const raw = typeof reply === "string" ? reply.trim() : "";
 if (raw && !looksStructured(raw)) return raw;
@@ -9154,7 +9159,7 @@ parsed = { markdown: rawText, questions: [], summary: "" };
 }
 const normalized = normalizeGrades(parsed, items.map((it) => it.q));
 const { grades, summary } = normalized;
-const markdown = coachingOf(normalized, parsed, reply);
+const markdown = coachingOf(normalized, reply);
 graded = { grades, summary, marks: {}, fromUpload: true, ...(markdown ? { markdown } : {}), ...(elapsedSeconds > 0 ? { elapsedSeconds } : {}) };
 recordAttempt(graded);
 showFeedback();
