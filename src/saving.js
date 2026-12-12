@@ -1,16 +1,6 @@
 const __mod_saving = (() => {
 const RECHECK_MS = 200;
 const USED_KEY = "hwq-used"; // key → when it was last used
-const A_QUIZ = /^((?:hwq|pen):[0-9a-z]+)(:session)?$/; // not the page's settings, or anything else at this address
-function isFinished(key) {
-try {
-const penPage = key.startsWith("pen:");
-const session = JSON.parse(localStorage.getItem(penPage ? key : `${key}:session`));
-return Boolean(session?.graded && (penPage || session.handedIn === true));
-} catch {
-return false;
-}
-}
 function usedAt() {
 try {
 return JSON.parse(localStorage.getItem(USED_KEY)) ?? {};
@@ -26,19 +16,6 @@ try {
 localStorage.setItem(USED_KEY, JSON.stringify(used));
 } catch {} // full: then this one just looks older than it is
 }
-function makeRoom(mine, removed) {
-const used = usedAt();
-const quizzes = Object.keys(localStorage).filter((k) => !k.endsWith(":session") && A_QUIZ.test(k) && k !== mine && isFinished(k));
-if (!quizzes.length) return false;
-const [goes] = quizzes.sort((a, b) => (used[a] ?? 0) - (used[b] ?? 0));
-for (const k of [goes, `${goes}:session`]) {
-const value = localStorage.getItem(k);
-if (value === null) continue;
-removed.push([k, value]);
-localStorage.removeItem(k);
-}
-return true;
-}
 const browserStore = {
 async get(key) {
 const value = localStorage.getItem(key);
@@ -46,19 +23,9 @@ markUsed(key);
 return value;
 },
 async set(key, value) {
-const mine = A_QUIZ.exec(key)?.[1]; // a setting isn't worth anyone's work
-const removed = [];
-for (;;) {
-try {
+// A completed review may be the learner's only copy. Let keptWrites
+// report a quota failure without touching any other worksheet.
 localStorage.setItem(key, value);
-break;
-} catch (err) {
-if (!/quota/i.test(err?.name) || !mine || !makeRoom(mine, removed)) {
-for (const [k, v] of removed) localStorage.setItem(k, v); // it won't fit whatever goes, so nothing need
-throw err;
-}
-}
-}
 markUsed(key);
 },
 };

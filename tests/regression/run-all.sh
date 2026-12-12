@@ -25,7 +25,7 @@ out=$(node vary.mjs "$D" 2>&1)
 check "vary: persists over reload" "$out" 'same after reload: true'
 check "vary: band exported" "$out" '"box":\[0,0,[^]]*\],"figureOmitted":false'
 out=$(node example.mjs "$R" "$H/out/example-run.png" 2>&1); check "example: 200-roll constraints" "$out" '"subtractionNeedsExchange":true,"multiplicandsNotRound":true,"divisionExact":true,"changePositive":true,"noUnfilledBraces":true,"fractionSumExactAndLowest":true'
-out=$(timeout 90 node editions.mjs "$R" 2>&1); check "example: keep the previous six-question review separate and accessible" "$out" "EDITIONS_OK"
+out=$(timeout 90 node editions.mjs "$R" "$D" 2>&1); check "example: keep the six-question review accessible through quota failure and recovery" "$out" "EDITIONS_OK"
 out=$(node play.mjs "$R" 2>&1); check "share link: vary+problem" "$out" '"layout":"column","band":154'
 out=$(timeout 170 node review2.mjs "$D" 2>&1)
 check "review: retake refreshes answer" "$out" 'R1 after retakes.*"solAttr":"The answer is ([0-9]+)\.","solShown":"The answer is \1\."'

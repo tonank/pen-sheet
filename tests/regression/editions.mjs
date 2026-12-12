@@ -5,7 +5,7 @@ import { serve } from "./serve.mjs";
 
 const root = process.argv[2];
 const path = "/examples/fresh-practice.html";
-const server = await serve({ [path]: root + path, "/dist/pen-sheet.js": root + "/dist/pen-sheet.js" });
+const server = await serve({ [path]: root + path, "/dist/pen-sheet.js": process.argv[3] || root + "/dist/pen-sheet.js" });
 const browser = await chromium.launch({ executablePath: CHROME });
 try {
   const page = await browser.newPage();
@@ -13,16 +13,44 @@ try {
   page.on("pageerror", e => errors.push(e.message));
   // Seed the actual key used by the original six-question worksheet.
   await page.addInitScript(() => {
+    if (sessionStorage.getItem("seeded")) return;
+    sessionStorage.setItem("seeded", "1");
     let hash = 5381;
     for (const c of "Written Methods Practice" + location.pathname) hash = ((hash * 33) ^ c.charCodeAt(0)) >>> 0;
     const grades = Object.fromEntries(Array.from({ length: 6 }, (_, i) =>
       ["q" + (i + 1), { verdict: "correct", points: 2, feedback: "Previous attempt" }]));
-    localStorage.setItem("pen:" + hash.toString(36), JSON.stringify({ graded: { grades, marks: {} } }));
+    window.oldKey = "pen:" + hash.toString(36);
+    window.oldReview = JSON.stringify({ graded: { grades, marks: {} } });
+    localStorage.setItem(window.oldKey, window.oldReview);
+    // The new save would fit if the old review were deleted. A retry must
+    // never succeed by silently taking that option.
+    const set = Storage.prototype.setItem;
+    window.full = true;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage && key.startsWith("pen:") && key !== window.oldKey && value.includes('"pens"')) {
+        window.newKey = key;
+        if (window.full && localStorage.getItem(window.oldKey)) {
+          window.hitQuota = true;
+          throw new DOMException("Full", "QuotaExceededError");
+        }
+      }
+      return set.call(this, key, value);
+    };
   });
   await page.goto(server.base + path);
   await page.waitForFunction(() => document.querySelector("pen-input")?.pad?.laidOutWidth);
   assert.equal(await page.locator("pen-input").count(), 7);
   assert.equal(await page.evaluate(() => document.querySelector("[name=q7]").pad.readOnly), false);
+  const paper = page.locator('[name="q7"] canvas').first();
+  await paper.click({ position: { x: 85, y: 145 } });
+  await page.waitForFunction(() => window.hitQuota);
+  assert.equal(await page.evaluate(() => localStorage.getItem(window.oldKey) === window.oldReview), true);
+  await page.waitForSelector(".pen-save-warn");
+  assert.match(await page.locator(".pen-save-warn").first().innerText(), /PDF/);
+  await page.evaluate(() => { window.full = false; });
+  await paper.click({ position: { x: 120, y: 145 } });
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem(window.newKey))?.pens.q7.strokes.length === 2);
+  await page.waitForSelector(".pen-save-warn", { state: "detached" });
   await page.getByRole("link", { name: /six-question/i }).click();
   await page.waitForSelector('.pen-feedback[data-for="q6"]');
   assert.equal(await page.title(), "Written Methods Practice");
