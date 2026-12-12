@@ -13,6 +13,7 @@ node "$R/scripts/build.mjs" --check && echo "PASS build: dist/pen-sheet.js and s
 out=$(timeout 60 node esm.mjs 2>&1); check "esm: import gives the same PenSheet, PenInput, InkPad and tools as the script tag" "$out" "ESM ALL_OK errors \[\]"
 out=$(node erase.mjs "$D" gpu 2>&1); check "erase: pixel-exact and fast" "$out" '"pixelDiffVsFullRedraw":0,"undoPixelDiff":0'
 ms=$(grep -o '"ms":[0-9.]*' <<<"$out" | cut -d: -f2); [ -n "$ms" ] && awk -v m="$ms" 'BEGIN{exit !(m<120)}' && echo "PASS erase: ${ms}ms < 120ms" || { echo "FAIL erase: ${ms}ms"; fail=1; }
+out=$(timeout 60 node quick-ink.mjs "$D" 2>&1); check "ink: pen flicks, taps, cancellation, batched erasing and task progress through undo/redo" "$out" "QUICK_INK_OK"
 out=$(node pane.mjs "$D" 2>&1)
 check "pane: PageDown advances" "$out" 'PageDown #2.*"title":"3 / 3"'
 check "pane: Back closes pane" "$out" 'Back gesture +\{"url":"/","pane":false'

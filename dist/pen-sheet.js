@@ -83,7 +83,7 @@ maxY = Math.max(maxY, y);
 }
 return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
-return { scratchOutTargets, straightLine, lineEnd };
+return { scratchOutTargets, straightLine, lineEnd, bounds };
 })();
 const __mod_picture = (() => {
 const PREFERRED_SIDE = 1200;
@@ -100,7 +100,7 @@ return Math.max(preferred, fits);
 return { visualTokens, exportScale };
 })();
 const __mod_ink = (() => {
-const { lineEnd, scratchOutTargets, straightLine } = __mod_gestures;
+const { bounds, lineEnd, scratchOutTargets, straightLine } = __mod_gestures;
 const { exportScale } = __mod_picture;
 const PAPER_WIDTH = 1000;
 const MAX_WRITING_SCALE = 0.85; // keep ruled lines & strokes at natural notebook size when expanded to wide/full-screen view
@@ -321,6 +321,7 @@ this.pointerDownPending = false;
 this.replayTimer = null;
 this.replaying = false;
 const pointerId = this.active?.pointerId;
+if (this.active?.frame != null) cancelAnimationFrame(this.active.frame);
 if (this.active?.pointerType === "pen") {
 penDown = false;
 lastPenActivity = performance.now();
@@ -861,7 +862,15 @@ const p = this.#point(ev);
 dirty = unionBoxes(dirty, this.#eraseAlong(a.last, p));
 a.last = p;
 }
-this.#repaint(dirty); // once per event, however many strokes the sweep took
+// Hit-test every sample, but paint overlapping eraser patches just once per frame.
+if (dirty) {
+a.dirty = unionBoxes(a.dirty, dirty);
+if (a.frame == null) a.frame = requestAnimationFrame(() => {
+a.frame = null;
+this.#repaint(a.dirty);
+a.dirty = null;
+});
+}
 return;
 }
 const fast = Boolean(this.calm?.());
@@ -1043,7 +1052,14 @@ return;
 const a = this.active;
 if (!a || a.pointerId !== e.pointerId) return;
 if (e.pointerId >= 0) try { this.canvas.releasePointerCapture(e.pointerId); } catch {}
-if (a.kind === "draw") this.#finishStroke();
+if (a.kind === "draw") {
+// A fast pen flick can go straight from down to up between display frames.
+// Only a real release has a useful endpoint. Leave snapped lines alone.
+if (e.type === "pointerup" && a.pointerType === "pen" && !a.line) {
+this.#appendDrawEvents(a, [e], Boolean(this.calm?.()), false);
+}
+this.#finishStroke();
+}
 else if (a.kind === "erase") this.#finishErase();
 else if (a.kind === "space") this.#finishSpace();
 else {
@@ -1122,6 +1138,10 @@ this.redraw();
 #finishErase() {
 const a = this.active;
 this.active = null;
+if (a.frame != null) {
+cancelAnimationFrame(a.frame);
+this.#repaint(a.dirty);
+}
 if (!a.erased.length) return;
 this.onInk({ type: "erase", count: a.erased.length });
 this.undoStack.push({ type: "erase", erased: a.erased });
@@ -1164,11 +1184,12 @@ this.layout(); // a new size redraws everything anyway
 drawTail(this.ctx, stroke);
 }
 if (tools.tool === "symbol" && this.onSymbol) this.#queueSymbol(stroke);
-const xs = stroke.points.map((q) => q[0]);
-const ys = stroke.points.map((q) => q[1]);
-if (this.lastPointerType === "mouse" && tools.tool === "pen" && Math.max(...xs) - Math.min(...xs) < 4 && Math.max(...ys) - Math.min(...ys) < 4) {
+if (this.lastPointerType === "mouse" && tools.tool === "pen") {
+const { w, h } = bounds(stroke.points);
+if (w < 4 && h < 4) {
 dotPad = this;
 this.lastDot = { stroke, at: performance.now() };
+}
 }
 }
 this.onChange();
@@ -7355,6 +7376,15 @@ toolbarHome = { parent: tb.parentNode, next: tb.nextSibling };
 if (beforeEl && beforeEl.parentNode === topbar) topbar.insertBefore(tb, beforeEl);
 else topbar.append(tb);
 }
+function updateTaskDot(dot, el, idx) {
+const answered = !el.pad.isEmpty;
+const marked = Boolean(el.name && flagged.has(el.name));
+const name = labelOf(el) || el.name || "";
+setAttr(dot, "data-answered", answered);
+setAttr(dot, "data-flagged", marked);
+setAttr(dot, "title", `${idx + 1}. ${name} · ${answered ? "answered" : "unanswered"}${marked ? " · flagged" : ""}`);
+setAttr(dot, "aria-label", `Question ${idx + 1}, ${answered ? "answered" : "unanswered"}${marked ? ", flagged" : ""}`);
+}
 function applyFocusMode() {
 undockToolbar();
 document.querySelectorAll(".pen-focus-hidden").forEach((n) => n.classList.remove("pen-focus-hidden"));
@@ -7445,23 +7475,18 @@ if (topbar.isConnected && (!a || a === document.body || !a.getClientRects().leng
 document.documentElement.style.setProperty("--pen-task-top", `${topbar.offsetHeight}px`); // the bar wraps to two rows on a phone
 if (groups.length > 1) {
 const dots = groups.map((g, idx) => {
-const answered = !g.el.pad.isEmpty;
-const marked = Boolean(g.el.name && flagged.has(g.el.name));
-const name = labelOf(g.el) || g.el.name || "";
-return h(
+const dot = h(
 "button",
 {
 type: "button",
 class: "pen-task-dot",
-"data-answered": String(answered),
-"data-flagged": String(marked),
 ...(idx === focusIndex ? { "aria-current": "step" } : {}),
-title: `${idx + 1}. ${name}${answered ? " · answered" : ""}${marked ? " · flagged" : ""}`,
-"aria-label": `Question ${idx + 1}${answered ? ", answered" : ""}${marked ? ", flagged" : ""}`,
 onclick: () => goToTask(idx),
 },
 String(idx + 1),
 );
+updateTaskDot(dot, g.el, idx);
+return dot;
 });
 const bar = h(
 "div",
@@ -7983,7 +8008,9 @@ document.querySelectorAll("pen-toolbar .pen-popover").forEach((p) => (p.hidden =
 document.querySelectorAll("pen-toolbar .pen-nav-btn").forEach((b) => b.setAttribute("aria-expanded", String(navOpen)));
 document.querySelectorAll("pen-toolbar .pen-nav-popover").forEach((p) => (p.hidden = !navOpen));
 const pad = currentPad();
-for (const p of penInputs()) {
+const dots = focusMode ? document.querySelectorAll("#pen-focus-bar .pen-task-dot") : null;
+for (const [idx, p] of penInputs().entries()) {
+if (dots?.[idx]) updateTaskDot(dots[idx], p, idx);
 p.undoBtn.disabled = !p.pad.canUndo || p.pad.readOnly;
 p.redoBtn.disabled = !p.pad.canRedo || p.pad.readOnly;
 p.pad.el.classList.toggle("pen-pad-active", p.pad === pad && !p.pad.readOnly);
@@ -7994,7 +8021,7 @@ setAttr(p.flagBtn, "aria-pressed", isFlagged);
 setAttr(p.flagBtn, "title", word(isFlagged ? "unflag" : "flag"));
 }
 if (p.expandBtn) {
-const inPane = focusMode && focusGroups()[focusIndex]?.el === p;
+const inPane = focusMode && idx === focusIndex;
 setAttr(p.expandBtn, "aria-pressed", inPane);
 setText(p.expandBtn, inPane ? `⤡ ${word("focusOff")}` : `⤢ ${word("focusOn")}`);
 setAttr(p.expandBtn, "title", inPane ? "Leave full screen (Esc or Back)" : "Open this task in full screen");
@@ -8528,7 +8555,8 @@ if (this.copyBtn) this.copyBtn.hidden = !this.pad.strokes.some(isText);
 const switched = activePad !== this.pad;
 activePad = this.pad;
 maybeAutoStartTimer();
-if (calm() && !switched && this.pad.strokes.length > 1) {
+// Undo can restore a whole answer in one step. Refresh its progress and redo control now.
+if (calm() && !switched && this.pad.strokes.length > 1 && !this.pad.canRedo) {
 if (this.undoBtn.disabled) this.undoBtn.disabled = false;
 if (!this.redoBtn.disabled && !this.pad.canRedo) this.redoBtn.disabled = true;
 scheduleQuietRefresh();

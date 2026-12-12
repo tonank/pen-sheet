@@ -2510,6 +2510,15 @@ toolbarHome = { parent: tb.parentNode, next: tb.nextSibling };
 if (beforeEl && beforeEl.parentNode === topbar) topbar.insertBefore(tb, beforeEl);
 else topbar.append(tb);
 }
+function updateTaskDot(dot, el, idx) {
+const answered = !el.pad.isEmpty;
+const marked = Boolean(el.name && flagged.has(el.name));
+const name = labelOf(el) || el.name || "";
+setAttr(dot, "data-answered", answered);
+setAttr(dot, "data-flagged", marked);
+setAttr(dot, "title", `${idx + 1}. ${name} · ${answered ? "answered" : "unanswered"}${marked ? " · flagged" : ""}`);
+setAttr(dot, "aria-label", `Question ${idx + 1}, ${answered ? "answered" : "unanswered"}${marked ? ", flagged" : ""}`);
+}
 function applyFocusMode() {
 undockToolbar();
 document.querySelectorAll(".pen-focus-hidden").forEach((n) => n.classList.remove("pen-focus-hidden"));
@@ -2600,23 +2609,18 @@ if (topbar.isConnected && (!a || a === document.body || !a.getClientRects().leng
 document.documentElement.style.setProperty("--pen-task-top", `${topbar.offsetHeight}px`); // the bar wraps to two rows on a phone
 if (groups.length > 1) {
 const dots = groups.map((g, idx) => {
-const answered = !g.el.pad.isEmpty;
-const marked = Boolean(g.el.name && flagged.has(g.el.name));
-const name = labelOf(g.el) || g.el.name || "";
-return h(
+const dot = h(
 "button",
 {
 type: "button",
 class: "pen-task-dot",
-"data-answered": String(answered),
-"data-flagged": String(marked),
 ...(idx === focusIndex ? { "aria-current": "step" } : {}),
-title: `${idx + 1}. ${name}${answered ? " · answered" : ""}${marked ? " · flagged" : ""}`,
-"aria-label": `Question ${idx + 1}${answered ? ", answered" : ""}${marked ? ", flagged" : ""}`,
 onclick: () => goToTask(idx),
 },
 String(idx + 1),
 );
+updateTaskDot(dot, g.el, idx);
+return dot;
 });
 const bar = h(
 "div",
@@ -3138,7 +3142,9 @@ document.querySelectorAll("pen-toolbar .pen-popover").forEach((p) => (p.hidden =
 document.querySelectorAll("pen-toolbar .pen-nav-btn").forEach((b) => b.setAttribute("aria-expanded", String(navOpen)));
 document.querySelectorAll("pen-toolbar .pen-nav-popover").forEach((p) => (p.hidden = !navOpen));
 const pad = currentPad();
-for (const p of penInputs()) {
+const dots = focusMode ? document.querySelectorAll("#pen-focus-bar .pen-task-dot") : null;
+for (const [idx, p] of penInputs().entries()) {
+if (dots?.[idx]) updateTaskDot(dots[idx], p, idx);
 p.undoBtn.disabled = !p.pad.canUndo || p.pad.readOnly;
 p.redoBtn.disabled = !p.pad.canRedo || p.pad.readOnly;
 p.pad.el.classList.toggle("pen-pad-active", p.pad === pad && !p.pad.readOnly);
@@ -3149,7 +3155,7 @@ setAttr(p.flagBtn, "aria-pressed", isFlagged);
 setAttr(p.flagBtn, "title", word(isFlagged ? "unflag" : "flag"));
 }
 if (p.expandBtn) {
-const inPane = focusMode && focusGroups()[focusIndex]?.el === p;
+const inPane = focusMode && idx === focusIndex;
 setAttr(p.expandBtn, "aria-pressed", inPane);
 setText(p.expandBtn, inPane ? `⤡ ${word("focusOff")}` : `⤢ ${word("focusOn")}`);
 setAttr(p.expandBtn, "title", inPane ? "Leave full screen (Esc or Back)" : "Open this task in full screen");
@@ -3683,7 +3689,8 @@ if (this.copyBtn) this.copyBtn.hidden = !this.pad.strokes.some(isText);
 const switched = activePad !== this.pad;
 activePad = this.pad;
 maybeAutoStartTimer();
-if (calm() && !switched && this.pad.strokes.length > 1) {
+// Undo can restore a whole answer in one step. Refresh its progress and redo control now.
+if (calm() && !switched && this.pad.strokes.length > 1 && !this.pad.canRedo) {
 if (this.undoBtn.disabled) this.undoBtn.disabled = false;
 if (!this.redoBtn.disabled && !this.pad.canRedo) this.redoBtn.disabled = true;
 scheduleQuietRefresh();
