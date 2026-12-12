@@ -16,16 +16,25 @@ try {
 localStorage.setItem(USED_KEY, JSON.stringify(used));
 } catch {} // full: then this one just looks older than it is
 }
+// A worksheet can be open in more than one tab. Keep the exact snapshot
+// this tab loaded or wrote. Verification reads must not adopt a newer copy.
+const snapshots = new Map();
 const browserStore = {
+conflict: false,
 async get(key) {
 const value = localStorage.getItem(key);
+if (!snapshots.has(key)) snapshots.set(key, value);
 markUsed(key);
 return value;
 },
 async set(key, value) {
+const current = localStorage.getItem(key);
+this.conflict = current !== null && current !== snapshots.get(key) && current !== value;
+if (this.conflict) throw new Error("Worksheet changed in another tab");
 // A completed review may be the learner's only copy. Let keptWrites
 // report a quota failure without touching any other worksheet.
 localStorage.setItem(key, value);
+snapshots.set(key, value);
 markUsed(key);
 },
 };

@@ -72,6 +72,7 @@ fingersNowScroll: "Stylus found: only the pen writes now, fingers scroll. Menu â
 saved: "Saved in this browser",
 savedWithPage: "Saved with this page",
 unsaved: "Your latest changes are not saved. Use Save work (PDF) before leaving this page.",
+saveConflict: "Another tab saved different work. Your changes here are not saved. Save a PDF before reloading.",
 notWhatIWrote: "That's not what I wrote",
 whatDidYouWrite: "What did you write?",
 checkAgain: "Check again",
@@ -173,6 +174,7 @@ const variants = new Map(); // pen-input name -> { spec, values }: the numbers t
 let activeFieldId = null;
 let activeFieldSince = 0;
 let scratchpadData = null;
+let scratchpad = null;
 let studentName = "";
 let attempts = [];
 function flushFieldTime() {
@@ -226,7 +228,7 @@ const answers = [...penInputs().map((p) => !p.pad.isEmpty), ...Object.values(sav
 reportProgress(answers.filter(Boolean).length, answers.length);
 return written;
 },
-writing: () => penInputs().some((p) => p.pad.active),
+writing: () => scratchpad?.active || penInputs().some((p) => p.pad.active),
 after: 800,
 });
 const save = () => saver.save();
@@ -239,7 +241,7 @@ function showSaveStatus() {
 if (storageWorks === null) return;
 const topbar = document.getElementById("pen-task-topbar");
 if (topbar && updateTaskWarning(topbar)) scheduleTaskRefit();
-const text = storageWorks ? word(artifactStorage ? "savedWithPage" : "saved") : word("unsaved");
+const text = storageWorks ? word(artifactStorage ? "savedWithPage" : "saved") : word(storage.conflict ? "saveConflict" : "unsaved");
 let lines = [...document.querySelectorAll(".pen-save")];
 if (!lines.length && !storageWorks) {
 const first = document.querySelector("pen-input");
@@ -1722,12 +1724,13 @@ save();
 return true;
 }
 function openScratchpad() {
-document.getElementById("pen-scratch-backdrop")?.remove();
+if (scratchpad) return;
 let pad;
 const close = () => {
 if (pad) {
 scratchpadData = { ...pad.toJSON(), paper: pad.paper };
 pad.destroy();
+scratchpad = null;
 pad = null;
 save();
 }
@@ -1787,6 +1790,7 @@ if (e.target === backdrop) close();
 card,
 );
 document.body.append(backdrop);
+scratchpad = pad;
 pad.layout();
 }
 function closeManualReview() {
@@ -2534,8 +2538,11 @@ setAttr(dot, "aria-label", `Question ${idx + 1}, ${answered ? "answered" : "unan
 // fixed header too, including when navigation rebuilds it between saves.
 function updateTaskWarning(topbar) {
 const warning = topbar.querySelector(".pen-save-warn");
-if (storageWorks === false && !warning) {
-topbar.append(h("span", { class: "pen-save-warn", role: "alert" }, word("unsaved")));
+if (storageWorks === false) {
+const text = word(storage.conflict ? "saveConflict" : "unsaved");
+if (warning?.textContent === text) return false;
+if (warning) warning.textContent = text;
+else topbar.append(h("span", { class: "pen-save-warn", role: "alert" }, text));
 return true;
 }
 if (storageWorks && warning) {
@@ -4346,6 +4353,7 @@ refreshTools();
 }
 }
 const PenSheet = {
+isChecking: () => inputsLocked && !graded,
 async flushSave() {
 await saver.flush(storageWorks === false);
 return storageWorks !== false;

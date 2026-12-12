@@ -158,6 +158,7 @@
       switching = true;
       try {
         const saved = await window.PenSheet?.flushSave?.().catch(() => false);
+        if (window.PenSheet?.isChecking?.() && !confirm("Your work is still being checked. Cancel to wait for feedback, or switch worksheets without receiving it.")) return;
         if (saved || confirm("Your latest changes are not saved. Cancel to stay here and use Save work (PDF). Switch worksheets anyway?")) {
           location.assign(editionLink.href);
         }
