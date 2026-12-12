@@ -1945,6 +1945,15 @@ const EVEN_OUT = 0.85;
 const GLYPH_FONTS = ['"Cambria Math", "STIX Two Math", "Noto Sans Math", "Apple Symbols", serif', '"Segoe UI Symbol", "Segoe UI", "Helvetica Neue", Roboto, "DejaVu Sans", sans-serif'];
 // Shapes people draw differently from the printed glyph: polylines in a 0..10 box, one array per stroke.
 const DRAWN = {
+  "÷": [[[0, 5], [10, 5]], [[4.5, 1], [5, 0.5], [5.5, 1], [5, 1.5], [4.5, 1]], [[4.5, 9], [5, 8.5], [5.5, 9], [5, 9.5], [4.5, 9]]],
+  "π": [[[0, 1], [10, 1]], [[3, 1], [2, 9]], [[7, 1], [7, 8], [9, 9]]],
+  "≤": [[[9, 0], [1, 4], [9, 7]], [[0, 10], [10, 10]]],
+  "≥": [[[1, 0], [9, 4], [1, 7]], [[0, 10], [10, 10]]],
+  "±": [[[5, 0], [5, 7]], [[0, 3], [10, 3]], [[0, 10], [10, 10]]],
+  "≠": [[[0, 3], [10, 3]], [[0, 7], [10, 7]], [[8, 0], [2, 10]]],
+  "∃": [[[0, 0], [9, 0], [9, 10], [0, 10]], [[1, 5], [9, 5]]],
+  "∀": [[[0, 0], [5, 10], [10, 0]], [[2, 4], [8, 4]]],
+  "∈": [[[9, 0], [4, 0], [1, 2], [0, 5], [1, 8], [4, 10], [9, 10]], [[0, 5], [9, 5]]],
   "★": [[[2, 10], [5, 0], [8, 10], [0, 3.6], [10, 3.6], [2, 10]]],
   "♥": [[[5, 10], [1, 5.5], [0, 3], [1, 1], [3, 0.3], [5, 2.5], [7, 0.3], [9, 1], [10, 3], [9, 5.5], [5, 10]]],
   "✓": [[[0, 6], [3, 10], [10, 0]]],
@@ -2067,49 +2076,94 @@ function buildTemplates() {
       const g = glyphCloud(ch, font);
       if (g) out.push({ ch, ...g });
     }
-    if (DRAWN[ch]) out.push({ ch, ...normalizeCloud(resample(DRAWN[ch], CLOUD_N)) });
-    for (const strokes of DRAWN_MORE[ch] ?? []) out.push({ ch, ...normalizeCloud(resample(strokes, CLOUD_N)) });
+    for (const strokes of [DRAWN[ch], ...(DRAWN_MORE[ch] ?? [])]) {
+      if (strokes) out.push({ ch, count: strokes.length, ...normalizeCloud(resample(strokes, CLOUD_N)) });
+    }
   }
   return out;
 }
-function cloudDistance(a, b, start) {
-  const n = a.length;
-  const matched = new Array(n).fill(false);
+// Each pair is visited from several starting points, in both directions.
+// Reuse the squared distances for all passes over this template.
+const distances = new Float64Array(CLOUD_N * CLOUD_N);
+function cloudDistance(start, cutoff, reverse) {
+  const n = CLOUD_N;
+  let matched = 0; // one bit per sample (32 samples)
   let sum = 0;
   let i = start;
   do {
     let min = Infinity, index = -1;
     for (let j = 0; j < n; j++) {
-      if (matched[j]) continue;
-      const d = (a[i][0] - b[j][0]) ** 2 + (a[i][1] - b[j][1]) ** 2;
+      if (matched & (1 << j)) continue;
+      const d = distances[reverse ? j * n + i : i * n + j];
       if (d < min) { min = d; index = j; }
     }
-    matched[index] = true;
+    matched |= 1 << index;
     const weight = 1 - ((i - start + n) % n) / n;
     sum += weight * Math.sqrt(min);
+    if (sum >= cutoff) return cutoff; // remaining distances are non-negative
     i = (i + 1) % n;
   } while (i !== start);
   return sum;
 }
 function greedyMatch(a, b) {
+  for (let i = 0; i < CLOUD_N; i++) {
+    for (let j = 0; j < CLOUD_N; j++) {
+      distances[i * CLOUD_N + j] = (a[i][0] - b[j][0]) ** 2 + (a[i][1] - b[j][1]) ** 2;
+    }
+  }
   const step = Math.floor(Math.pow(a.length, 0.5));
   let min = Infinity;
-  for (let i = 0; i < a.length; i += step) min = Math.min(min, cloudDistance(a, b, i), cloudDistance(b, a, i));
+  for (let i = 0; i < a.length; i += step) {
+    min = cloudDistance(i, min, false);
+    min = cloudDistance(i, min, true);
+  }
   return min;
+}
+// A tap has zero path length, so resampling can turn a division sign into
+// a plain bar. Look for two small marks straddling a roughly horizontal bar.
+function divisionDots(lines) {
+  if (lines.length !== 3) return false;
+  const [bar, first, second] = lines.map(line => {
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const [x, y] of line) {
+      left = Math.min(left, x); right = Math.max(right, x);
+      top = Math.min(top, y); bottom = Math.max(bottom, y);
+    }
+    return { x: (left + right) / 2, y: (top + bottom) / 2, w: right - left, h: bottom - top };
+  }).sort((a, b) => b.w - a.w);
+  if (!bar.w || bar.h > bar.w * 0.3 || (first.y - bar.y) * (second.y - bar.y) >= 0) return false;
+  return [first, second].every(dot => {
+    const gap = Math.abs(dot.y - bar.y);
+    return gap >= 0.12 * bar.w && gap <= bar.w && Math.abs(dot.x - bar.x) < 0.38 * bar.w &&
+      dot.w < 0.35 * bar.w && dot.h < gap;
+  });
 }
 // strokes: arrays of [x, y] in any units. Returns the best distinct symbols, best first.
 function recognizeSymbol(strokes, limit = 6) {
   symbolTemplates ??= buildTemplates();
   userTemplates ??= loadUserTemplates();
-  const { cloud, aspect } = normalizeCloud(resample(strokes.filter((s) => s.length), CLOUD_N));
+  const lines = strokes.filter(s => s.length);
+  const points = resample(lines, CLOUD_N);
+  const templates = [...symbolTemplates, ...userTemplates];
   const best = new Map();
-  for (const t of [...symbolTemplates, ...userTemplates]) {
-    // Shape alone can't tell — from |, so a template of a very different aspect costs extra.
-    const skew = Math.abs(Math.log(Math.max(0.05, aspect) / Math.max(0.05, t.aspect)));
-    // The person's own corrected drawings count a little more than the printed shapes.
-    const score = greedyMatch(cloud, t.cloud) * (1 + 0.25 * Math.min(skew, 2)) * (t.mine ? 0.85 : 1);
-    if (!best.has(t.ch) || score < best.get(t.ch)) best.set(t.ch, score);
+  function match({ cloud, aspect }, candidates, penalty) {
+    for (const t of candidates) {
+      // Shape alone can't tell — from |. Pen lifts help distinguish ∑ from ≤.
+      const skew = Math.abs(Math.log(Math.max(0.05, aspect) / Math.max(0.05, t.aspect)));
+      const weight = t.mine ? 0.85 : t.count && t.count !== lines.length ? 1.25 : 1;
+      const score = greedyMatch(cloud, t.cloud) * (1 + 0.25 * Math.min(skew, 2)) * weight * penalty;
+      if (!best.has(t.ch) || score < best.get(t.ch)) best.set(t.ch, score);
+    }
   }
+  match(normalizeCloud(points), templates, 1);
+  // Undo either direction of writing slant for likely matches. Prefer the
+  // original shape when close, especially for deliberately diagonal signs.
+  const shortlist = new Set([...best].sort((a, b) => a[1] - b[1]).slice(0, 18).map(([ch]) => ch));
+  const candidates = templates.filter(t => shortlist.has(t.ch) || t.count);
+  for (const lean of [-0.38, 0.38]) {
+    match(normalizeCloud(points.map(([x, y]) => [x + lean * (y - points[0][1]), y])), candidates, 1.12);
+  }
+  if (divisionDots(lines)) best.set("÷", 0);
   // Rarer symbols need a clearer match to outrank everyday ones (↑ before †).
   const ranked = [...best].map(([ch, score]) => [ch, score * (COMMON.has(ch) ? 1 : RARE_COST)]).sort((a, b) => a[1] - b[1]);
   // Look-alikes (∩ ⋂, ○ ●, Δ △ ▲) share the same doodle: the usual one leads, and the family takes two places at most.
@@ -3587,7 +3641,7 @@ const ptsNote = hasPoints ? "\n- points: points earned for this field, up to its
 const metNote = hasRubric ? "\n- met: 1-based numbers of the rubric criteria the student's work clearly satisfies." : "";
 if (mode === "strict") {
 return `Reply with only a JSON object:
-{"questions": [{"id": "<the field's name>", "readAs": "...", "verdict": "correct" | "partial" | "incorrect" | "blank"${ptsField}${metField}, "comment": "...", "correctAnswer": "...", "nextTime": "..."${withMarks ? ', "marks": [...]' : ""}}]${dispute ? "" : ', "summary": "..."'}}
+{"questions": [{"id": "<the field's name>", "readAs": "...", "readUnsure": false, "verdict": "correct" | "partial" | "incorrect" | "blank"${ptsField}${metField}, "comment": "...", "correctAnswer": "...", "nextTime": "..."${withMarks ? ', "marks": [...]' : ""}}]${dispute ? "" : ', "summary": "..."'}}
 One entry per field. A field that only records a preference or a name is "correct" with no comment. "blank" is for nothing written, or nothing that's an answer yet (test strokes, a scribble): say what you need from them, without giving the answer away.
 - readAs: your transcription of the handwriting, exactly as written; [?] for anything you can't make out. A field with an image always has something written, even if it isn't an answer yet ("[a scribble]").${ptsNote}${metNote}
 - comment: one or two specific sentences about their work.
@@ -3605,7 +3659,7 @@ Structure your feedback however teaches best for this student's work:
 return `You are a thoughtful, world-class tutor — not a rigid grading script. Choose the pedagogical approach that helps this student learn most from their actual attempt (Socratic guiding questions, misconception diagnosis, step-by-step walkthrough, rubric breakdown, mastery label, score, or brief confirmation when solid).
 You may reply in EITHER:
 1. Flexible JSON (recommended when giving field-by-field feedback anchored under each answer box):
-{"questions": [{"id": "<field name>", "readAs": "...", "badge": "...", "verdict": "correct" | "partial" | "incorrect" | "blank"${ptsField}${metField}, "feedback": "...", "nudge": "...", "solution": "...", "nextTime": "..."${withMarks ? ', "marks": [...]' : ""}}]${dispute ? "" : ', "summary": "..."'}}
+{"questions": [{"id": "<field name>", "readAs": "...", "readUnsure": false, "badge": "...", "verdict": "correct" | "partial" | "incorrect" | "blank"${ptsField}${metField}, "feedback": "...", "nudge": "...", "solution": "...", "nextTime": "..."${withMarks ? ', "marks": [...]' : ""}}]${dispute ? "" : ', "summary": "..."'}}
 - readAs: verbatim transcription of what was handwritten (mistakes included, [?] for illegible marks; "" if nothing handwritten).
 - badge (optional): a short human label in your own words if helpful (e.g. "Solid proof", "Good setup — check base case", "8/10", "Thoughtful draft").
 - verdict (optional): "correct" | "partial" | "incorrect" | "blank" when a standard status fits; omit for open reflections or preference fields.${ptsNote}${metNote}
@@ -3615,6 +3669,10 @@ You may reply in EITHER:
 - nextTime (optional): one concrete habit or check to carry forward.
 ${dispute ? "" : "- summary: rich Markdown big-picture synthesis — what clicked, the core idea to sharpen, and one suggested next step.\n"}${withMarks ? `- ${MARKS_HELP}\n` : ""}2. OR plain rich Markdown directly (no JSON wrapper) if a holistic teacher letter fits this worksheet better.${extra}`;
 }
+const READ_HANDWRITING = [
+"Transcribe the handwriting before judging it. Compare repeated shapes in the same hand, check decimal points, minus signs, exponents and fraction bars, and distinguish crossed-out work from the final answer. Preserve mistakes. Never infer a character from the expected solution.",
+"Use [?] for unreadable marks. If different plausible readings change the grade, ask which was intended. In JSON set readUnsure to true on that question and omit its verdict, points and marks. Otherwise set readUnsure to false. Leave uncertain answers out of scores and summaries.",
+].join(" ");
 function pageRequest({ title, pageText, items, lang, feedbackLang, dispute = null, mode = gradingMode(), prompt = gradingPrompt() }) {
 const hasPoints = items.some(({ q }) => q?.showPoints || (Number(q?.points) > 1));
 const hasRubric = items.some(({ q }) => Array.isArray(q?.rubric) && q.rubric.length > 0);
@@ -3626,7 +3684,7 @@ type: "text",
 text: [
 `A student handed in their work on this page: "${title}".`,
 `What the page says:\n${quote(pageText)}`,
-"Read every handwritten image carefully first: transcribe what the student actually wrote (mistakes included, never silently correcting errors) before responding.",
+READ_HANDWRITING,
 ...(hasConfidence
 ? ["Where the student rated their confidence (guess / unsure / sure), be especially clear and kind about confident mistakes (the highest-value learning moments) and briefly confirm why right guesses worked."]
 : []),
@@ -3688,7 +3746,7 @@ text: [
 `A student completed this worksheet in a PDF or notes app and uploaded the filled pages: "${title}".`,
 `What the page asks:\n${quote(pageText)}`,
 `Fields on this page (each answer box in the PDF is tagged with [field id]):\n${fieldList}`,
-"Read the student's handwriting from the attached PDF/images carefully. Transcribe each answer verbatim (mistakes included, [?] for anything illegible) before responding.",
+READ_HANDWRITING,
 common(lang, feedbackLang),
 ].join("\n\n"),
 },
@@ -3763,6 +3821,15 @@ const grades = {};
 for (const q of questions) {
 const g = byId.get(String(q.id));
 if (!g) continue;
+const readAs = typeof g.readAs === "string" ? g.readAs.trim() : "";
+// Older graders only mark unreadable characters. An explicit false means
+// the ambiguity was incidental (for example a crossed-out calculation).
+if (g.readUnsure === true || (g.readUnsure !== false && readAs.includes("[?]"))) {
+const feedback = "Not checked. I couldn't read this confidently. Please clarify the unclear part or rewrite it.";
+grades[q.id] = { verdict: "", badge: "", points: 0, unchecked: true, readUnsure: true,
+readAs: readAs || "[?]", feedback, comment: feedback, marks: [], ideas: [] };
+continue;
+}
 const said = typeof g.verdict === "string" ? g.verdict.trim().toLowerCase() : "";
 const badge = typeof g.badge === "string" ? g.badge.trim().slice(0, 80) : "";
 const feedback = typeof g.feedback === "string" ? g.feedback.trim() : "";
@@ -3783,8 +3850,8 @@ verdict,
 badge,
 points:
 verdict === "correct" ? q.points : verdict === "blank" || (verdict === "incorrect" && given >= q.points) ? 0 : Math.max(0, Math.min(q.points, given)),
-readAs: typeof g.readAs === "string" ? g.readAs.trim() : "",
-readUnsure: g.readUnsure === true && typeof g.readAs === "string" && Boolean(g.readAs.trim()),
+readAs,
+readUnsure: false,
 comment,
 feedback,
 nudge,
@@ -5214,17 +5281,18 @@ const ctx = canvas.getContext("2d");
 ctx.fillStyle = "#ffffff";
 ctx.fillRect(0, 0, canvas.width, canvas.height);
 ctx.setTransform(scale, 0, 0, scale, (pad - box[0]) * scale, (pad - box[1]) * scale);
-for (const s of strokes) drawStroke(ctx, s, 0, true);
+// Only the recognition copy gets high contrast. Keep pressure, spacing and original ink intact.
+for (const s of strokes) drawStroke(ctx, { ...s, color: "#000" }, 0, true);
 const url = canvas.toDataURL("image/png");
 return url.slice(url.indexOf(",") + 1);
 }
 const READ_INK =
-'Read this handwriting exactly as written. It is a short formula, symbol or note. Reply with only JSON: {"text": "<it in plain Unicode, using characters such as ∑ ∫ √ π ² ₁ → ≤ ≠ where they fit>", "latex": "<it in LaTeX>"}. Keep any mistakes. Do not solve, correct or explain anything.';
+'Read this handwriting exactly as written. Compare repeated shapes, dots, baselines, exponents and signs. Reply with only JSON: {"text": "<plain Unicode such as ∑ ∫ √ π ² ₁ → ≤ ≠>", "latex": "<it in LaTeX>", "readUnsure": false}. Keep mistakes. Do not solve or correct. If multiple readings are plausible, set readUnsure to true and use [?] for the unclear marks.';
 function parseInkReading(reply) {
 const raw = typeof reply === "string" ? reply : JSON.stringify(reply ?? "");
 try {
 const j = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? "");
-return { text: String(j.text ?? "").trim(), latex: String(j.latex ?? "").trim() };
+return { text: String(j.text ?? "").trim(), latex: String(j.latex ?? "").trim(), unsure: j.readUnsure === true };
 } catch {
 return { text: raw.trim().slice(0, 400), latex: "" };
 }
@@ -5280,6 +5348,7 @@ if (!inkBack()) return dismiss();
 try {
 const reply = await askClaude([{ type: "text", text: READ_INK }, { type: "image", source: { type: "base64", media_type: "image/png", data: inkImage(strokes, box) } }], { maxTokens: 600 });
 const read = parseInkReading(reply);
+if (read.unsure || read.text.includes("[?]")) throw new Error("unclear handwriting");
 if (!read.text) throw new Error("nothing read");
 if (!strokes.every((s) => pad.strokes.includes(s))) return dismiss();
 const font = Math.max(22, Math.min(90, height * 0.8));
@@ -6261,6 +6330,7 @@ earned += Number(g.points) || 0;
 possible += maxPts;
 }
 }
+if (!possible && entries.some(([, g]) => g.readUnsure)) return;
 const pct = possible > 0 ? Math.round((earned / possible) * 100) : 0;
 attempts.push({
 at: new Date().toISOString(),
@@ -7058,10 +7128,10 @@ return [
 `You are checking a student's answers to this worksheet${answered.length ? ` (${answered.length} of ${items.length} questions answered)` : ""}. The answers are in the attached image or PDF. Each answer box is tagged with its question id in square brackets, such as [${items[0]?.q.id ?? "q1"}].`,
 "## How to check",
 [
-"1. Read each handwritten answer and write down exactly what it says, mistakes included. Mark anything you can't read with [?]. Never fix an error while reading it.",
-`2. Judge each answer as correct, partly correct, incorrect or blank.${hasPoints ? " Award points out of each question's maximum; half points are fine." : ""} Where a question lists criteria, say which ones the work meets.`,
+"1. Read each handwritten answer and write down exactly what it says, mistakes included. Mark anything you can't read with [?]. Never fix an error while reading it. Compare repeated shapes and check signs, dots and exponents. If the grade depends on an unclear mark, ask for clarification and exclude that answer from the score.",
+`2. Judge each scorable answer as correct, partly correct, incorrect or blank.${hasPoints ? " Award points out of each question's maximum; half points are fine." : ""} Where a question lists criteria, say which ones the work meets.`,
 `3. ${style}`,
-`4. Finish with ${hasPoints ? `the total score out of ${total} and ` : ""}a short summary: what went well and the one thing to practise next.`,
+`4. Finish with ${hasPoints ? `the total score out of ${total} (subtract the maximum points of any unscored answers from this total) and ` : ""}a short summary: what went well and the one thing to practise next.`,
 ].join("\n"),
 langName ? `Write your feedback in ${langName}.` : "",
 prompt ? `## The author's instructions (follow them closely)\n${prompt}` : "",
@@ -7450,7 +7520,7 @@ groups.length > 1 ? chip("‹ Prev", "Previous question (Page Up or ←)", () =>
 groups.length > 1 && !isLast
 ? chip("Next ›", "Next question (Page Down or →)", () => goToTask(focusIndex + 1))
 : canFinish
-? h("button", { type: "button", class: "pen-task-chip pen-task-finish", title: "Leave full screen and hand in", onclick: finishFromTaskPane }, "✓ Finish & Hand in")
+? h("button", { type: "button", class: "pen-task-chip pen-task-finish", title: "Leave full screen to review and submit", onclick: finishFromTaskPane }, "Go to hand-in")
 : null,
 );
 const topbar = h(
@@ -7496,7 +7566,7 @@ h("div", { class: "pen-task-dots" }, ...dots),
 !isLast
 ? h("button", { type: "button", class: "pen-sheet-btn", onclick: () => goToTask(focusIndex + 1) }, word("nextQ"))
 : canFinish
-? h("button", { type: "button", class: "pen-sheet-btn pen-task-finish", onclick: finishFromTaskPane }, "✓ Finish & Hand in")
+? h("button", { type: "button", class: "pen-sheet-btn pen-task-finish", onclick: finishFromTaskPane }, "Go to hand-in")
 : h("button", { type: "button", class: "pen-sheet-btn", disabled: true }, word("nextQ")),
 );
 const lastNode = groups[focusIndex].nodes.at(-1);

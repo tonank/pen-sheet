@@ -93,12 +93,16 @@ Using ChatGPT or Gemini? Paste [examples/chatgpt-instructions.md](./examples/cha
 
 ## Server JSON Contract
 
+For uncertain handwriting, return `readAs` with `[?]` for unclear marks and `readUnsure: true` when the uncertainty could change the grade. The worksheet leaves that answer unscored and offers a recheck for on-page handwriting. Use `readUnsure: false` if an illegible mark has no bearing on the result.
+
 `POST <endpoint>` receives `{ content, submission }`. Respond with **any** of:
 - Flexible coaching grades: `{ "summary": "...", "grades": { "q1": { "badge": "Strong intuition", "verdict": "partial", "readAs": "...", "feedback": "...", "nudge": "...", "solution": "...", "marks": [...] } } }`
 - Raw model reply (JSON or plain Markdown): `{ "reply": "..." }`
 - Async polling job: `{ "id": "...", "pollUrl": "/.../poll/..." }`
 
 ## Development
+
+- [Evaluate worksheets with simulated learners](./tests/learners/README.md) from age seven to adult. Run `node tests/learners/run.mjs` for offline checks, or add `--interactive` to try a chat model with screenshots. Live provider calls require explicit `--live` and `--provider` options.
 
 - Edit `src/`, then run `bun run build`. The build concatenates the modules in the order listed in [scripts/build.mjs](./scripts/build.mjs), inlines `src/styles.css`, and writes `dist/pen-sheet.js`. It also copies `SKILL.md` to `skills/pen-sheet/SKILL.md`. Commit the generated files too: the CDN serves `dist/` straight from the repo.
 - `dist/pen-sheet.esm.js` and `dist/pen-sheet.d.ts` are written by hand. The ES module imports the bundle and re-exports `PenSheet`, `PenInput`, `InkPad` and `tools`.

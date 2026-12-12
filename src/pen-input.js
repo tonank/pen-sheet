@@ -348,17 +348,18 @@ const ctx = canvas.getContext("2d");
 ctx.fillStyle = "#ffffff";
 ctx.fillRect(0, 0, canvas.width, canvas.height);
 ctx.setTransform(scale, 0, 0, scale, (pad - box[0]) * scale, (pad - box[1]) * scale);
-for (const s of strokes) drawStroke(ctx, s, 0, true);
+// Only the recognition copy gets high contrast. Keep pressure, spacing and original ink intact.
+for (const s of strokes) drawStroke(ctx, { ...s, color: "#000" }, 0, true);
 const url = canvas.toDataURL("image/png");
 return url.slice(url.indexOf(",") + 1);
 }
 const READ_INK =
-'Read this handwriting exactly as written. It is a short formula, symbol or note. Reply with only JSON: {"text": "<it in plain Unicode, using characters such as ∑ ∫ √ π ² ₁ → ≤ ≠ where they fit>", "latex": "<it in LaTeX>"}. Keep any mistakes. Do not solve, correct or explain anything.';
+'Read this handwriting exactly as written. Compare repeated shapes, dots, baselines, exponents and signs. Reply with only JSON: {"text": "<plain Unicode such as ∑ ∫ √ π ² ₁ → ≤ ≠>", "latex": "<it in LaTeX>", "readUnsure": false}. Keep mistakes. Do not solve or correct. If multiple readings are plausible, set readUnsure to true and use [?] for the unclear marks.';
 function parseInkReading(reply) {
 const raw = typeof reply === "string" ? reply : JSON.stringify(reply ?? "");
 try {
 const j = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? "");
-return { text: String(j.text ?? "").trim(), latex: String(j.latex ?? "").trim() };
+return { text: String(j.text ?? "").trim(), latex: String(j.latex ?? "").trim(), unsure: j.readUnsure === true };
 } catch {
 return { text: raw.trim().slice(0, 400), latex: "" };
 }
@@ -414,6 +415,7 @@ if (!inkBack()) return dismiss();
 try {
 const reply = await askClaude([{ type: "text", text: READ_INK }, { type: "image", source: { type: "base64", media_type: "image/png", data: inkImage(strokes, box) } }], { maxTokens: 600 });
 const read = parseInkReading(reply);
+if (read.unsure || read.text.includes("[?]")) throw new Error("unclear handwriting");
 if (!read.text) throw new Error("nothing read");
 if (!strokes.every((s) => pad.strokes.includes(s))) return dismiss();
 const font = Math.max(22, Math.min(90, height * 0.8));
@@ -1395,6 +1397,7 @@ earned += Number(g.points) || 0;
 possible += maxPts;
 }
 }
+if (!possible && entries.some(([, g]) => g.readUnsure)) return;
 const pct = possible > 0 ? Math.round((earned / possible) * 100) : 0;
 attempts.push({
 at: new Date().toISOString(),
@@ -2192,10 +2195,10 @@ return [
 `You are checking a student's answers to this worksheet${answered.length ? ` (${answered.length} of ${items.length} questions answered)` : ""}. The answers are in the attached image or PDF. Each answer box is tagged with its question id in square brackets, such as [${items[0]?.q.id ?? "q1"}].`,
 "## How to check",
 [
-"1. Read each handwritten answer and write down exactly what it says, mistakes included. Mark anything you can't read with [?]. Never fix an error while reading it.",
-`2. Judge each answer as correct, partly correct, incorrect or blank.${hasPoints ? " Award points out of each question's maximum; half points are fine." : ""} Where a question lists criteria, say which ones the work meets.`,
+"1. Read each handwritten answer and write down exactly what it says, mistakes included. Mark anything you can't read with [?]. Never fix an error while reading it. Compare repeated shapes and check signs, dots and exponents. If the grade depends on an unclear mark, ask for clarification and exclude that answer from the score.",
+`2. Judge each scorable answer as correct, partly correct, incorrect or blank.${hasPoints ? " Award points out of each question's maximum; half points are fine." : ""} Where a question lists criteria, say which ones the work meets.`,
 `3. ${style}`,
-`4. Finish with ${hasPoints ? `the total score out of ${total} and ` : ""}a short summary: what went well and the one thing to practise next.`,
+`4. Finish with ${hasPoints ? `the total score out of ${total} (subtract the maximum points of any unscored answers from this total) and ` : ""}a short summary: what went well and the one thing to practise next.`,
 ].join("\n"),
 langName ? `Write your feedback in ${langName}.` : "",
 prompt ? `## The author's instructions (follow them closely)\n${prompt}` : "",
@@ -2584,7 +2587,7 @@ groups.length > 1 ? chip("‹ Prev", "Previous question (Page Up or ←)", () =>
 groups.length > 1 && !isLast
 ? chip("Next ›", "Next question (Page Down or →)", () => goToTask(focusIndex + 1))
 : canFinish
-? h("button", { type: "button", class: "pen-task-chip pen-task-finish", title: "Leave full screen and hand in", onclick: finishFromTaskPane }, "✓ Finish & Hand in")
+? h("button", { type: "button", class: "pen-task-chip pen-task-finish", title: "Leave full screen to review and submit", onclick: finishFromTaskPane }, "Go to hand-in")
 : null,
 );
 const topbar = h(
@@ -2630,7 +2633,7 @@ h("div", { class: "pen-task-dots" }, ...dots),
 !isLast
 ? h("button", { type: "button", class: "pen-sheet-btn", onclick: () => goToTask(focusIndex + 1) }, word("nextQ"))
 : canFinish
-? h("button", { type: "button", class: "pen-sheet-btn pen-task-finish", onclick: finishFromTaskPane }, "✓ Finish & Hand in")
+? h("button", { type: "button", class: "pen-sheet-btn pen-task-finish", onclick: finishFromTaskPane }, "Go to hand-in")
 : h("button", { type: "button", class: "pen-sheet-btn", disabled: true }, word("nextQ")),
 );
 const lastNode = groups[focusIndex].nodes.at(-1);

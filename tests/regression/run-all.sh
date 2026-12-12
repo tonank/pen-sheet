@@ -14,6 +14,9 @@ out=$(timeout 60 node esm.mjs 2>&1); check "esm: import gives the same PenSheet,
 out=$(node erase.mjs "$D" gpu 2>&1); check "erase: pixel-exact and fast" "$out" '"pixelDiffVsFullRedraw":0,"undoPixelDiff":0'
 ms=$(grep -o '"ms":[0-9.]*' <<<"$out" | cut -d: -f2); [ -n "$ms" ] && awk -v m="$ms" 'BEGIN{exit !(m<120)}' && echo "PASS erase: ${ms}ms < 120ms" || { echo "FAIL erase: ${ms}ms"; fail=1; }
 out=$(timeout 60 node quick-ink.mjs "$D" 2>&1); check "ink: pen flicks, taps, cancellation, batched erasing and task progress through undo/redo" "$out" "QUICK_INK_OK"
+out=$(timeout 60 node hand-in-step.mjs "$D" 2>&1); check "pane: going to hand-in leaves submission to the learner" "$out" "HAND_IN_STEP_OK"
+out=$(timeout 120 node ../learners/run.mjs 2>&1); check "learners: simulated profiles catch unclear questions and grading mistakes" "$out" "LEARNERS_OK"
+out=$(timeout 60 node learners.mjs 2>&1); check "learners: provider adapter isolates answers and flags a disputed key" "$out" "LEARNER_ADAPTER_OK"
 out=$(node pane.mjs "$D" 2>&1)
 check "pane: PageDown advances" "$out" 'PageDown #2.*"title":"3 / 3"'
 check "pane: Back closes pane" "$out" 'Back gesture +\{"url":"/","pane":false'
@@ -46,7 +49,8 @@ out=$(timeout 150 node workpdf.mjs "$D" 2>&1); check "save work: one PDF that re
 out=$(timeout 240 node checkers.mjs "$D" 2>&1); check "any AI: Grok, ChatGPT, Gemini and compatible graders; PDF and prompt carry the checker brief; the PDF text keeps symbols like → ≤ α" "$out" "CHECKERS ALL_OK errors \[\]"
 out=$(node latex-test.cjs "$D" 2>&1); check "latex: typed LaTeX becomes Unicode and copies back (34 cases)" "$out" "LATEX ALL_OK"
 out=$(timeout 240 node typing.mjs "$D" 2>&1); check "typing and symbols: type, edit, undo, erase, doodle, pick, palette, copy, read with AI, grade" "$out" "TYPING ALL_OK errors \[\]"
-out=$(timeout 200 node symbols-accuracy.mjs "$D" 2>&1); check "symbols: top 3 holds 93% of usual and 90% of stretched doodles; the reported wide ∑ comes first" "$out" "SYMBOLS_OK"
+out=$(timeout 200 node symbols-accuracy.mjs "$D" 2>&1); check "symbols: top 3 holds 96% of usual, 93% of stretched and 75% of rough doodles; the reported wide ∑ comes first" "$out" "SYMBOLS_OK"
+out=$(timeout 90 node rough-reading.mjs "$D" 2>&1); check "handwriting: ambiguous ink stays unscored until clarified" "$out" "ROUGH_READING_OK"
 out=$(timeout 120 node fingers.mjs "$D" 2>&1); check "fingers: on a stylus tablet only the stylus writes, fingers scroll from the first touch of the next visit and in the Touch fallback" "$out" "FINGERS ALL_OK errors \[\]"
 out=$(node touch-and-toolbar.mjs "$D" 2>&1); check "input+toolbar: touch fallback when pointer events wedge, horizontal top toolbar reclaims width" "$out" "TOUCH_AND_TOOLBAR_OK true"
 out=$(timeout 150 node graded-pdf.mjs "$D" 2>&1); check "save work: graded PDF prints verdicts and reopens with grades" "$out" "GRADED OK errors \[\]"

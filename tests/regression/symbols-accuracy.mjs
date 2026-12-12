@@ -82,10 +82,24 @@ function variant(strokes, seed, wide = false) {
   });
 }
 const REPORTED = [[[291, 152], [230, 163], [175, 175], [158, 181], [200, 192], [240, 203], [272, 210], [240, 230], [203, 253], [260, 252], [323, 250]]];
+// A hurried hand can lean, wobble and reverse stroke order.
+const rough = Object.entries(DRAWINGS).flatMap(([ch, strokes]) =>
+  Array.from({ length: 4 }, (_, i) => {
+    const r = rng(9157 + 37 * i + ch.codePointAt(0));
+    const lean = (i % 2 ? 1 : -1) * (0.25 + 0.25 * r());
+    const lines = variant(strokes, 233 + i * 31 + ch.codePointAt(0), true);
+    if (i >= 2) lines.reverse();
+    return { ch, set: "rough", strokes: lines.map(line => line.map(([x, y]) =>
+      [x + lean * (y - 5) + (r() - 0.5) * 0.65, y + (r() - 0.5) * 0.65])) };
+  }));
 const cases = Object.entries(DRAWINGS).flatMap(([ch, strokes]) => [
   ...Array.from({ length: 8 }, (_, k) => ({ ch, set: "usual", strokes: variant(strokes, 7 + k * 31 + ch.codePointAt(0)) })),
   ...Array.from({ length: 8 }, (_, k) => ({ ch, set: "stretched", strokes: variant(strokes, 1009 + k * 37 + ch.codePointAt(0), true) })),
-]).concat([{ ch: "∑", set: "reported", strokes: REPORTED }]);
+]).concat(rough, [
+  { ch: "∑", set: "reported", strokes: REPORTED },
+  { ch: "÷", set: "taps", strokes: [[[5, 1]], [[0, 5], [10, 5]], [[5, 9]]] },
+  { ch: "÷", set: "taps", strokes: [[[6, 8]], [[10, 4], [1, 5]], [[4, 1]]] },
+]);
 const browser = await chromium.launch({ executablePath: CHROME });
 const page = await browser.newPage();
 await page.setContent("<!doctype html><meta charset=utf-8><body></body>");
@@ -117,9 +131,12 @@ const tot = (k, set) => {
 if (process.argv[5]) for (const [ch, p] of Object.entries(per)) console.log(ch, `${p.top1}/${p.n}`, `top3 ${p.top3}`, `top6 ${p.top6}`, JSON.stringify(p.wrong));
 const pct = (n) => `${(n * 100).toFixed(1)}%`;
 const reported = res.find((r) => r.set === "reported");
+console.log("Rough", rough.length, "top1", pct(tot(1, "rough")), "top3", pct(tot(3, "rough")));
+console.log("Rough misses", res.filter(r => r.set === "rough" && !r.got.slice(0, 3).includes(r.ch)).map(r => r.ch).join(""));
 const ms = res.map((r) => r.ms).sort((a, b) => a - b);
 const symbolCount = await page.evaluate(() => __mod_symbols.SYMBOL_TABLE.length);
-const pass = tot(3, "usual") >= 0.96 && tot(3, "stretched") >= 0.93 && reported.got[0] === "∑" && symbolCount >= 250;
+console.log("Division with tapped dots", pct(tot(1, "taps")));
+const pass = tot(3, "usual") >= 0.96 && tot(3, "stretched") >= 0.93 && tot(3, "rough") >= 0.75 && tot(1, "taps") === 1 && reported.got[0] === "∑" && symbolCount >= 250;
 console.log(pass ? "SYMBOLS_OK" : "SYMBOLS_LOW");
 console.log(`SOFT ${SOFT} SKEW ${SKEW} | ${symbolCount} symbols | usual top1 ${pct(tot(1, "usual"))} top3 ${pct(tot(3, "usual"))} | stretched top1 ${pct(tot(1, "stretched"))} top3 ${pct(tot(3, "stretched"))} | reported ∑ rank ${reported.got.indexOf("∑") + 1 || "none"} (${reported.got.join(" ")}) | median ${ms[ms.length >> 1].toFixed(1)}ms p95 ${ms[Math.floor(ms.length * 0.95)].toFixed(1)}ms, first doodle incl. templates ${res[0].ms.toFixed(0)}ms`);
 await browser.close();
