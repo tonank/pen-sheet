@@ -116,6 +116,23 @@
     ></pen-input>
   </section>
 
+  <section>
+    <h2>7. Missing number</h2>
+    <p>Find the number that belongs in the box. Put it back into the equation to check your answer.</p>
+    <pen-input
+      name="q7"
+      label="Missing number"
+      points="3"
+      vary="a=3..9; x=12..49; b=11..39; total=a*x + b"
+      problem="{a} × □ + {b} = {total}"
+      solution="{x}"
+      hint="Subtract {b} from both sides. What number multiplied by {a} gives you the result?"
+      rubric="Subtract the added amount | Divide by the multiplier | Check by substitution"
+      paper="grid"
+      height="260"
+    ></pen-input>
+  </section>
+
   <pen-submit prompt="Coach written methods. Check place value, carries and exchanges before the final answer.">Hand in for coaching</pen-submit>
   <script src="../dist/pen-sheet.js"></script>
 </body>

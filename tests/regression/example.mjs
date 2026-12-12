@@ -19,6 +19,12 @@ const check = await page.evaluate(() => {
     const sol5 = at("q6", "solution");
     const [fa, fb, fc, fd] = at("q5", "problem").match(/[0-9]+/g).map(Number);
     const [sn, sd] = at("q5", "solution").split("/").map(Number);
+    const equation = at("q7", "problem").match(/^(\d+) × □ \+ (\d+) = (\d+)$/);
+    const x = Number(at("q7", "solution"));
+    if (!equation || !Number.isInteger(x) || x < 12 || x > 49 ||
+        Number(equation[1]) * x + Number(equation[2]) !== Number(equation[3])) {
+      throw new Error("Missing number does not solve " + at("q7", "problem"));
+    }
     const g = (x, y) => (y ? g(y, x % y) : x);
     const fracOk = fa < fb && fc < fd && fb !== fd && sn * fb * fd === (fa * fd + fc * fb) * sd && g(sn, sd) === 1 && g(fa, fb) === 1 && g(fc, fd) === 1;
     rows.push({ sub: a2 % 10 < b2 % 10, mul: a3 % 10 !== 0 && b3 % 10 !== 0, div: n4 % d4 === 0, change: /^€\d+ /.test(sol5) && !sol5.startsWith("€-") && !sol5.startsWith("€0 "), braces: !/[{}]/.test(document.body.innerText), frac: fracOk });
