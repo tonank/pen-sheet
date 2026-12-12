@@ -25,4 +25,15 @@ globalThis.fetch = async (url, opts) => {
 const { results } = await import("../learners/run.mjs");
 assert.equal(calls, replies.length);
 assert.deepEqual(results[0].issues, ["key-disputed"]);
+calls = 0;
+replies[0].key = replies[1].answer = 19;
+replies[3].questions[0].verdict = "banana";
+const invalid = await import("../learners/run.mjs?invalid");
+assert.match(invalid.results[0].error, /Invalid grader verdict/);
+assert.equal(process.exitCode, 1);
+process.exitCode = 0;
+calls = 0;
+replies[3] = { grades: { q1: { readUnsure: true } } };
+const uncertain = await import("../learners/run.mjs?uncertain");
+assert.deepEqual(uncertain.results[0].issues, ["unscored"]);
 console.log("LEARNER_ADAPTER_OK");

@@ -872,8 +872,13 @@ const reply = await askClaude(request, { expects: expectsGrades(items), stillWan
 if (!wanted()) return;
 const { grades } = normalizeGrades(parseReply(reply), items.map((it) => it.q));
 if (!grades[name]) throw new Error("No grade in the reply");
+const previousScore = attemptScore(graded);
 graded.grades[name] = grades[name];
 graded.marks = { ...graded.marks, [name]: items[0].inks.length ? marksToPaper(grades[name].marks, items[0].inks).get(name) ?? [] : [] };
+// A field-only reply cannot refresh the whole-sheet narrative.
+graded.summary = "";
+delete graded.markdown;
+recordAttempt(graded, previousScore);
 showFeedback();
 save();
 } catch (err) {
@@ -1383,7 +1388,7 @@ status(h("p", { role: "alert" }, `Could not save ${filename} (${String(err?.mess
 return false;
 });
 }
-function recordAttempt(result) {
+function attemptScore(result) {
 const entries = Object.entries(result?.grades ?? {});
 if (!entries.length) return;
 const list = fieldSummaries();
@@ -1399,15 +1404,27 @@ possible += maxPts;
 }
 if (!possible && entries.some(([, g]) => g.readUnsure)) return;
 const pct = possible > 0 ? Math.round((earned / possible) * 100) : 0;
-attempts.push({
-at: new Date().toISOString(),
+return {
 earned: Math.round(earned * 10) / 10,
 possible,
 pct,
 correct,
 total: entries.length,
 ...(result?.elapsedSeconds > 0 ? { elapsedSeconds: result.elapsedSeconds } : {}),
-});
+};
+}
+function recordAttempt(result, previousScore) {
+const score = attemptScore(result);
+// The open review is the latest attempt unless it was entirely uncertain.
+// Check the old totals too, since imported reviews may lack their history.
+const last = attempts.at(-1);
+if (previousScore && last && Object.entries(previousScore).every(([key, value]) => last[key] === value)) {
+if (score) attempts[attempts.length - 1] = { ...last, ...score };
+else attempts.pop();
+return;
+}
+if (!score) return;
+attempts.push({ at: new Date().toISOString(), ...score });
 if (attempts.length > 10) attempts = attempts.slice(-10);
 }
 function buildFollowUpDrillPrompt() {

@@ -78,9 +78,20 @@ async function ask(id, role, content) {
       throw new Error(`${role} request to ${values.provider} failed${code ? " (HTTP " + code + ")" : ""}`);
     }
   }
-  if (role === "grader") return reply; // let the actual worksheet parse the grade
   const result = JSON.parse(reply.trim().replace(/^\x60{3}(?:json)?\s*/i, "").replace(/\s*\x60{3}$/, ""));
   assert(result && typeof result === "object" && !Array.isArray(result), `Invalid ${role} result`);
+  if (role === "grader") {
+    // The worksheet falls back to incorrect for unknown statuses, which can
+    // accidentally agree with the evaluator when the learner made a mistake.
+    const grades = Array.isArray(result.questions) ? result.questions : Object.values(result.grades ?? {});
+    for (const grade of grades) {
+      if (grade?.verdict === undefined && (grade?.readUnsure === true ||
+        (grade?.readUnsure !== false && typeof grade?.readAs === "string" && grade.readAs.includes("[?]")))) continue;
+      assert(typeof grade?.verdict === "string" &&
+        ["correct", "partial", "incorrect", "blank"].includes(grade.verdict.trim().toLowerCase()), "Invalid grader verdict");
+    }
+    return reply; // let the actual worksheet parse the grade
+  }
   return result;
 }
 

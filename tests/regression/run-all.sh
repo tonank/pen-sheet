@@ -16,7 +16,8 @@ ms=$(grep -o '"ms":[0-9.]*' <<<"$out" | cut -d: -f2); [ -n "$ms" ] && awk -v m="
 out=$(timeout 60 node quick-ink.mjs "$D" 2>&1); check "ink: pen flicks, taps, cancellation, batched erasing and task progress through undo/redo" "$out" "QUICK_INK_OK"
 out=$(timeout 60 node hand-in-step.mjs "$D" 2>&1); check "pane: going to hand-in leaves submission to the learner" "$out" "HAND_IN_STEP_OK"
 out=$(timeout 120 node ../learners/run.mjs 2>&1); check "learners: simulated profiles catch unclear questions and grading mistakes" "$out" "LEARNERS_OK"
-out=$(timeout 60 node learners.mjs 2>&1); check "learners: provider adapter isolates answers and flags a disputed key" "$out" "LEARNER_ADAPTER_OK"
+out=$(timeout 90 node learners.mjs 2>&1); check "learners: provider adapter isolates answers and rejects invalid verdicts" "$out" "LEARNER_ADAPTER_OK"
+out=$(timeout 90 node clarification.mjs "$D" 2>&1); check "handwriting: clarification updates history and clears stale reports across reload" "$out" "CLARIFICATION_OK"
 out=$(node pane.mjs "$D" 2>&1)
 check "pane: PageDown advances" "$out" 'PageDown #2.*"title":"3 / 3"'
 check "pane: Back closes pane" "$out" 'Back gesture +\{"url":"/","pane":false'
