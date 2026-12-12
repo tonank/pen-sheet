@@ -69,6 +69,18 @@ try {
   await page.getByText(/Could not load backup|Restored backup/).first().waitFor();
   assert.match(await page.locator("body").innerText(), /open the 7-question worksheet/i);
   assert.equal(await page.evaluate(() => window.PenSheet.exportState().graded.grades.q6.feedback), "Previous attempt");
+  assert.equal(await page.locator(".pen-review-hub .pen-again").isVisible(), true);
+  assert.equal(await page.getByRole("button", { name: /Save graded work/ }).first().isVisible(), true);
+  await page.evaluate(() => window.PenSheet.openManualReview());
+  const review = page.locator(".pen-inline-review-bar");
+  const summary = review.getByRole("textbox");
+  await summary.fill("Keep this draft");
+  await review.locator("input[type=file]").setInputFiles(json);
+  await page.getByText(/Could not load student work.*7-question/).waitFor();
+  assert.equal(await summary.isVisible(), true);
+  assert.equal(await summary.inputValue(), "Keep this draft");
+  assert.equal(await review.getByRole("button", { name: /Finish & Save Review/ }).isVisible(), true);
+  await review.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("link", { name: /seven-question/i }).click();
   await page.waitForFunction(() => document.querySelector("[name=q7]")?.pad?.strokes.length === 2);
   await loader.setInputFiles(pdf);

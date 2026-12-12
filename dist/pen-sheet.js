@@ -6850,7 +6850,7 @@ try {
 importState(await readSavedWork(file));
 openManualReview();
 } catch (err) {
-status(h("p", { role: "alert" }, `Could not load student work (${String(err?.message || "invalid file").slice(0, 100)}).`));
+note(h("p", { role: "alert" }, `Could not load student work (${String(err?.message || "invalid file").slice(0, 100)}).`));
 }
 },
 });
@@ -8423,7 +8423,7 @@ menuOpen = false;
 refreshTools();
 tell(h("p", { class: "pen-sheet-msg" }, `✓ Restored backup from ${file.name}`));
 } catch (err) {
-status(h("p", { role: "alert" }, `Could not load backup (${String(err?.message || "invalid file").slice(0, 100)}).`));
+note(h("p", { role: "alert" }, `Could not load backup (${String(err?.message || "invalid file").slice(0, 100)}).`));
 }
 },
 });
