@@ -78,10 +78,11 @@ function saveLater({ write, writing, after }) {
 let timer = 0;
 let waiting = false; // a change that isn't saved yet
 let postponed = false; // it was time, but the pen was down
+let pending;
 const now = () => {
 clearTimeout(timer);
 waiting = postponed = false;
-write();
+pending = write();
 };
 const atEase = () => {
 if (!writing()) return now();
@@ -95,6 +96,15 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
 window.addEventListener("pagehide", leaving);
 return {
 now,
+async flush() {
+// A slow write can overlap a new stroke or a later autosave.
+let current;
+do {
+if (waiting) now();
+current = pending;
+await current;
+} while (waiting || current !== pending);
+},
 save() {
 clearTimeout(timer);
 waiting = true;

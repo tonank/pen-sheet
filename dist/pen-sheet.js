@@ -3997,10 +3997,11 @@ function saveLater({ write, writing, after }) {
 let timer = 0;
 let waiting = false; // a change that isn't saved yet
 let postponed = false; // it was time, but the pen was down
+let pending;
 const now = () => {
 clearTimeout(timer);
 waiting = postponed = false;
-write();
+pending = write();
 };
 const atEase = () => {
 if (!writing()) return now();
@@ -4014,6 +4015,15 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
 window.addEventListener("pagehide", leaving);
 return {
 now,
+async flush() {
+// A slow write can overlap a new stroke or a later autosave.
+let current;
+do {
+if (waiting) now();
+current = pending;
+await current;
+} while (waiting || current !== pending);
+},
 save() {
 clearTimeout(timer);
 waiting = true;
@@ -5054,9 +5064,10 @@ followUps,
 graded,
 focusQ: focusMode ? penInputs()[focusIndex]?.name ?? null : null,
 };
-keep(storeKey(), JSON.stringify(saved));
+const written = keep(storeKey(), JSON.stringify(saved));
 const answers = [...penInputs().map((p) => !p.pad.isEmpty), ...Object.values(saved.typed).map((v) => Boolean(v?.length))];
 reportProgress(answers.filter(Boolean).length, answers.length);
+return written;
 },
 writing: () => penInputs().some((p) => p.pad.active),
 after: 800,
@@ -9178,6 +9189,11 @@ refreshTools();
 }
 }
 const PenSheet = {
+async flushSave() {
+if (storageWorks === false) saver.now();
+await saver.flush();
+return storageWorks !== false;
+},
 handIn,
 reopen,
 freshRetake,

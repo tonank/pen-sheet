@@ -147,5 +147,23 @@
     }
   </script>
   <script src="../dist/pen-sheet.js"></script>
+  <script>
+    const editionLink = document.getElementById("edition");
+    let switching = false;
+    editionLink.addEventListener("click", async event => {
+      if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      if (switching) return;
+      switching = true;
+      try {
+        const saved = await window.PenSheet?.flushSave?.().catch(() => false);
+        if (saved || confirm("Your latest changes are not saved. Cancel to stay here and use Save work (PDF). Switch worksheets anyway?")) {
+          location.assign(editionLink.href);
+        }
+      } finally {
+        switching = false;
+      }
+    });
+  </script>
 </body>
 </html>
