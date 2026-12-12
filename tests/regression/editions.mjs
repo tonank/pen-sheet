@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { CHROME } from "./env.mjs";
 import { serve } from "./serve.mjs";
@@ -51,10 +52,36 @@ try {
   await paper.click({ position: { x: 120, y: 145 } });
   await page.waitForFunction(() => JSON.parse(localStorage.getItem(window.newKey))?.pens.q7.strokes.length === 2);
   await page.waitForSelector(".pen-save-warn", { state: "detached" });
+  const seven = await page.evaluate(() => window.PenSheet.exportState());
   await page.getByRole("link", { name: /six-question/i }).click();
   await page.waitForSelector('.pen-feedback[data-for="q6"]');
   assert.equal(await page.title(), "Written Methods Practice");
   assert.equal(await page.locator("pen-input").count(), 6);
+  assert.match(await page.locator('.pen-feedback[data-for="q6"]').innerText(), /Previous attempt/);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: /Save graded work/ }).first().click(),
+  ]);
+  const pdf = { name: "six.pdf", mimeType: "application/pdf", buffer: await readFile(await download.path()) };
+  const loader = page.locator('input[type=file][accept*="pdf"]').first();
+  const json = { name: "seven.pen.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(seven)) };
+  await loader.setInputFiles(json);
+  await page.getByText(/Could not load backup|Restored backup/).first().waitFor();
+  assert.match(await page.locator("body").innerText(), /open the 7-question worksheet/i);
+  assert.equal(await page.evaluate(() => window.PenSheet.exportState().graded.grades.q6.feedback), "Previous attempt");
+  await page.getByRole("link", { name: /seven-question/i }).click();
+  await page.waitForFunction(() => document.querySelector("[name=q7]")?.pad?.strokes.length === 2);
+  await loader.setInputFiles(pdf);
+  await page.getByText(/Could not load backup|Restored backup/).first().waitFor();
+  assert.match(await page.locator("body").innerText(), /open the 6-question worksheet/i);
+  assert.equal(await page.evaluate(() => document.querySelector("[name=q7]").pad.readOnly), false);
+  assert.deepEqual(await page.evaluate(() => window.PenSheet.exportState().pens.q7.strokes), seven.pens.q7.strokes);
+  await loader.setInputFiles(json);
+  await page.getByText(/Restored backup from seven/).first().waitFor();
+  await page.getByRole("link", { name: /six-question/i }).click();
+  await page.waitForSelector('.pen-feedback[data-for="q6"]');
+  await loader.setInputFiles(pdf);
+  await page.getByText(/Restored backup from six/).first().waitFor();
   assert.match(await page.locator('.pen-feedback[data-for="q6"]').innerText(), /Previous attempt/);
   assert.deepEqual(errors, []);
   console.log("EDITIONS_OK");

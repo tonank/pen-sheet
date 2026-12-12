@@ -1625,6 +1625,14 @@ return file.text();
 function importState(input) {
 const data = typeof input === "string" ? JSON.parse(input) : input;
 if (!data || typeof data !== "object") throw new Error("Invalid pen-sheet backup file");
+// Editioned worksheets opt in. PDF and legacy JSON exports include every
+// pad, even empty ones, whereas a partial review can omit grades.
+if (document.documentElement.hasAttribute("data-pen-match-fields")) {
+const pads = penInputs();
+const count = Object.keys(data.pens ?? {}).length;
+if (count && count !== pads.length) throw new Error(`Open the ${count}-question worksheet first, then open this file again`);
+if (!count || pads.some((p) => !Object.hasOwn(data.pens, p.name))) throw new Error("This file belongs to a different worksheet");
+}
 if (retryState) {
 clearRetryState();
 run++; // a hand-in still on its way belongs to the work being replaced
