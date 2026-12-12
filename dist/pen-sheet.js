@@ -5810,7 +5810,9 @@ graded.marks = { ...graded.marks, [name]: items[0].inks.length ? marksToPaper(gr
 // A field-only reply cannot refresh the whole-sheet narrative.
 graded.summary = "";
 delete graded.markdown;
-recordAttempt(graded);
+// An older review may already be counted, but there is no way to tell
+// which row belongs to it. Preserve its history and correct the review.
+if (graded.attemptId || !attempts.length) recordAttempt(graded);
 showFeedback();
 save();
 } catch (err) {
@@ -6347,17 +6349,16 @@ total: entries.length,
 }
 function recordAttempt(result) {
 const score = attemptScore(result);
-// Legacy reviews may have no history row. Equal scores cannot establish
-// ownership, so only update an entry explicitly linked to this review.
-const id = result.attemptId;
-const index = typeof id === "string" && id ? attempts.findIndex((a) => a?.attemptId === id) : -1;
+// Identify a new attempt even if every answer is uncertain. Its first
+// scorable clarification can then add a row alongside earlier attempts.
+if (!result.attemptId) result.attemptId = crypto.getRandomValues(new Uint32Array(4)).join("-");
+const index = attempts.findIndex((a) => a?.attemptId === result.attemptId);
 if (index >= 0) {
 if (score) attempts[index] = { ...attempts[index], ...score };
 else attempts.splice(index, 1);
 return;
 }
 if (!score) return;
-result.attemptId = crypto.getRandomValues(new Uint32Array(4)).join("-");
 attempts.push({ attemptId: result.attemptId, at: new Date().toISOString(), ...score });
 if (attempts.length > 10) attempts = attempts.slice(-10);
 }
