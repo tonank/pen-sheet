@@ -872,13 +872,12 @@ const reply = await askClaude(request, { expects: expectsGrades(items), stillWan
 if (!wanted()) return;
 const { grades } = normalizeGrades(parseReply(reply), items.map((it) => it.q));
 if (!grades[name]) throw new Error("No grade in the reply");
-const previousScore = attemptScore(graded);
 graded.grades[name] = grades[name];
 graded.marks = { ...graded.marks, [name]: items[0].inks.length ? marksToPaper(grades[name].marks, items[0].inks).get(name) ?? [] : [] };
 // A field-only reply cannot refresh the whole-sheet narrative.
 graded.summary = "";
 delete graded.markdown;
-recordAttempt(graded, previousScore);
+recordAttempt(graded);
 showFeedback();
 save();
 } catch (err) {
@@ -1413,18 +1412,20 @@ total: entries.length,
 ...(result?.elapsedSeconds > 0 ? { elapsedSeconds: result.elapsedSeconds } : {}),
 };
 }
-function recordAttempt(result, previousScore) {
+function recordAttempt(result) {
 const score = attemptScore(result);
-// The open review is the latest attempt unless it was entirely uncertain.
-// Check the old totals too, since imported reviews may lack their history.
-const last = attempts.at(-1);
-if (previousScore && last && Object.entries(previousScore).every(([key, value]) => last[key] === value)) {
-if (score) attempts[attempts.length - 1] = { ...last, ...score };
-else attempts.pop();
+// Legacy reviews may have no history row. Equal scores cannot establish
+// ownership, so only update an entry explicitly linked to this review.
+const id = result.attemptId;
+const index = typeof id === "string" && id ? attempts.findIndex((a) => a?.attemptId === id) : -1;
+if (index >= 0) {
+if (score) attempts[index] = { ...attempts[index], ...score };
+else attempts.splice(index, 1);
 return;
 }
 if (!score) return;
-attempts.push({ at: new Date().toISOString(), ...score });
+result.attemptId = crypto.getRandomValues(new Uint32Array(4)).join("-");
+attempts.push({ attemptId: result.attemptId, at: new Date().toISOString(), ...score });
 if (attempts.length > 10) attempts = attempts.slice(-10);
 }
 function buildFollowUpDrillPrompt() {
