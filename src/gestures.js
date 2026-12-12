@@ -81,5 +81,5 @@ maxY = Math.max(maxY, y);
 }
 return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
-return { scratchOutTargets, straightLine, lineEnd };
+return { scratchOutTargets, straightLine, lineEnd, bounds };
 })();

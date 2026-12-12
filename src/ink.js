@@ -1,5 +1,5 @@
 const __mod_ink = (() => {
-const { lineEnd, scratchOutTargets, straightLine } = __mod_gestures;
+const { bounds, lineEnd, scratchOutTargets, straightLine } = __mod_gestures;
 const { exportScale } = __mod_picture;
 const PAPER_WIDTH = 1000;
 const MAX_WRITING_SCALE = 0.85; // keep ruled lines & strokes at natural notebook size when expanded to wide/full-screen view
@@ -220,6 +220,7 @@ this.pointerDownPending = false;
 this.replayTimer = null;
 this.replaying = false;
 const pointerId = this.active?.pointerId;
+if (this.active?.frame != null) cancelAnimationFrame(this.active.frame);
 if (this.active?.pointerType === "pen") {
 penDown = false;
 lastPenActivity = performance.now();
@@ -760,7 +761,15 @@ const p = this.#point(ev);
 dirty = unionBoxes(dirty, this.#eraseAlong(a.last, p));
 a.last = p;
 }
-this.#repaint(dirty); // once per event, however many strokes the sweep took
+// Hit-test every sample, but paint overlapping eraser patches just once per frame.
+if (dirty) {
+a.dirty = unionBoxes(a.dirty, dirty);
+if (a.frame == null) a.frame = requestAnimationFrame(() => {
+a.frame = null;
+this.#repaint(a.dirty);
+a.dirty = null;
+});
+}
 return;
 }
 const fast = Boolean(this.calm?.());
@@ -942,7 +951,14 @@ return;
 const a = this.active;
 if (!a || a.pointerId !== e.pointerId) return;
 if (e.pointerId >= 0) try { this.canvas.releasePointerCapture(e.pointerId); } catch {}
-if (a.kind === "draw") this.#finishStroke();
+if (a.kind === "draw") {
+// A fast pen flick can go straight from down to up between display frames.
+// Only a real release has a useful endpoint. Leave snapped lines alone.
+if (e.type === "pointerup" && a.pointerType === "pen" && !a.line) {
+this.#appendDrawEvents(a, [e], Boolean(this.calm?.()), false);
+}
+this.#finishStroke();
+}
 else if (a.kind === "erase") this.#finishErase();
 else if (a.kind === "space") this.#finishSpace();
 else {
@@ -1021,6 +1037,10 @@ this.redraw();
 #finishErase() {
 const a = this.active;
 this.active = null;
+if (a.frame != null) {
+cancelAnimationFrame(a.frame);
+this.#repaint(a.dirty);
+}
 if (!a.erased.length) return;
 this.onInk({ type: "erase", count: a.erased.length });
 this.undoStack.push({ type: "erase", erased: a.erased });
@@ -1063,11 +1083,12 @@ this.layout(); // a new size redraws everything anyway
 drawTail(this.ctx, stroke);
 }
 if (tools.tool === "symbol" && this.onSymbol) this.#queueSymbol(stroke);
-const xs = stroke.points.map((q) => q[0]);
-const ys = stroke.points.map((q) => q[1]);
-if (this.lastPointerType === "mouse" && tools.tool === "pen" && Math.max(...xs) - Math.min(...xs) < 4 && Math.max(...ys) - Math.min(...ys) < 4) {
+if (this.lastPointerType === "mouse" && tools.tool === "pen") {
+const { w, h } = bounds(stroke.points);
+if (w < 4 && h < 4) {
 dotPad = this;
 this.lastDot = { stroke, at: performance.now() };
+}
 }
 }
 this.onChange();

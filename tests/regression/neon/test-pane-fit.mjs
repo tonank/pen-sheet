@@ -89,16 +89,16 @@ console.log("\n=== 2. Resize phone 390x760 -> landscape 760x390 (topbar unwraps 
   await page.close();
 }
 
-console.log("\n=== 3. Last question (q6) with <pen-submit> visible ===");
+console.log("\n=== 3. Last question with <pen-submit> visible ===");
 for (const [label, w, h] of [["desktop", 1000, 800], ["boox", 824, 1100], ["phone", 390, 760]]) {
   const page = await browser.newPage({ viewport: { width: w, height: h } });
   await page.goto(`${srv.base}/fresh.html`);
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await page.waitForFunction(() => [...document.querySelectorAll("pen-input")].every((p) => p.pad?.laidOutWidth));
-  await page.evaluate(() => window.PenSheet.enterTaskPane("q6"));
+  await page.evaluate(() => window.PenSheet.enterTaskPane([...document.querySelectorAll("pen-input")].at(-1).name));
   await page.waitForTimeout(150);
-  console.log(label, "q6 (last):", JSON.stringify(await inspectPane(page)));
+  console.log(label, "last:", JSON.stringify(await inspectPane(page)));
   await page.close();
 }
 

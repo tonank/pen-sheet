@@ -9,10 +9,13 @@ fail=0
 command -v timeout >/dev/null || timeout() { shift; "$@"; }
 check() { local name="$1" out="$2" pattern="$3"; if grep -qE "$pattern" <<<"$out"; then echo "PASS $name"; else echo "FAIL $name"; echo "$out" | tail -8 | sed 's/^/    /'; fail=1; fi; }
 node --check "$D" || fail=1
+out=$(timeout 90 node edition-safety.mjs "$R" 2>&1); check "example: protect scratchpad strokes, pending feedback and newer work in another tab" "$out" "EDITION_SAFETY_OK"
+out=$(timeout 60 node pane-save.mjs "$D" 2>&1); check "pane: save failures stay visible across questions until recovery" "$out" "PANE_SAVE_OK"
 node "$R/scripts/build.mjs" --check && echo "PASS build: dist/pen-sheet.js and skills/pen-sheet/SKILL.md match src/ and SKILL.md" || { echo "FAIL build: generated files are stale (run bun run build)"; fail=1; }
 out=$(timeout 60 node esm.mjs 2>&1); check "esm: import gives the same PenSheet, PenInput, InkPad and tools as the script tag" "$out" "ESM ALL_OK errors \[\]"
 out=$(node erase.mjs "$D" gpu 2>&1); check "erase: pixel-exact and fast" "$out" '"pixelDiffVsFullRedraw":0,"undoPixelDiff":0'
 ms=$(grep -o '"ms":[0-9.]*' <<<"$out" | cut -d: -f2); [ -n "$ms" ] && awk -v m="$ms" 'BEGIN{exit !(m<120)}' && echo "PASS erase: ${ms}ms < 120ms" || { echo "FAIL erase: ${ms}ms"; fail=1; }
+out=$(timeout 60 node quick-ink.mjs "$D" 2>&1); check "ink: pen flicks, taps, cancellation, batched erasing and task progress through undo/redo" "$out" "QUICK_INK_OK"
 out=$(node pane.mjs "$D" 2>&1)
 check "pane: PageDown advances" "$out" 'PageDown #2.*"title":"3 / 3"'
 check "pane: Back closes pane" "$out" 'Back gesture +\{"url":"/","pane":false'
@@ -24,6 +27,7 @@ out=$(node vary.mjs "$D" 2>&1)
 check "vary: persists over reload" "$out" 'same after reload: true'
 check "vary: band exported" "$out" '"box":\[0,0,[^]]*\],"figureOmitted":false'
 out=$(node example.mjs "$R" "$H/out/example-run.png" 2>&1); check "example: 200-roll constraints" "$out" '"subtractionNeedsExchange":true,"multiplicandsNotRound":true,"divisionExact":true,"changePositive":true,"noUnfilledBraces":true,"fractionSumExactAndLowest":true'
+out=$(timeout 90 node editions.mjs "$R" "$D" 2>&1); check "example: protect active strokes and pending saves on edition switches and keep rejected imports intact" "$out" "EDITIONS_OK"
 out=$(node play.mjs "$R" 2>&1); check "share link: vary+problem" "$out" '"layout":"column","band":154'
 out=$(timeout 170 node review2.mjs "$D" 2>&1)
 check "review: retake refreshes answer" "$out" 'R1 after retakes.*"solAttr":"The answer is ([0-9]+)\.","solShown":"The answer is \1\."'

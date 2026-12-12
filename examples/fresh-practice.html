@@ -1,14 +1,15 @@
 <!doctype html>
-<html lang="en" class="hwq-eink">
+<html lang="en" class="hwq-eink" data-pen-match-fields>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Written Methods Practice</title>
+  <title>Written Methods Practice · 7 questions</title>
   <style>
     body { max-width: 820px; margin: 0 auto; padding: 0 1rem 3rem; font-family: system-ui, -apple-system, sans-serif; line-height: 1.55; background: #fff; color: #000; }
     section { margin: 1.35rem 0; }
     h2 { font-size: 1.06rem; margin: 0 0 0.3rem; }
     p { margin: 0.25rem 0 0.5rem; }
+    .pen-task-pane .edition-link { display: none; }
   </style>
 </head>
 <body>
@@ -116,7 +117,55 @@
     ></pen-input>
   </section>
 
+  <section>
+    <h2>7. Missing number</h2>
+    <p>Find the number that belongs in the box. Put it back into the equation to check your answer.</p>
+    <pen-input
+      name="q7"
+      label="Missing number"
+      points="3"
+      vary="a=3..9; x=12..49; b=11..39; total=a*x + b"
+      problem="{a} × □ + {b} = {total}"
+      solution="{x}"
+      hint="Subtract {b} from both sides. What number multiplied by {a} gives you the result?"
+      rubric="Subtract the added amount | Divide by the multiplier | Check by substitution"
+      paper="grid"
+      height="260"
+    ></pen-input>
+  </section>
+
   <pen-submit prompt="Coach written methods. Check place value, carries and exchanges before the final answer.">Hand in for coaching</pen-submit>
+  <!-- If a browser follows a modified click instead of downloading, keep this worksheet open. -->
+  <p class="edition-link"><a id="edition" href="?edition=6" target="_blank" rel="noopener">Open the original six-question worksheet and its saved work</a></p>
+  <script>
+    // The title and path identify saved work. Select the roster before the elements connect.
+    if (new URLSearchParams(location.search).get("edition") === "6") {
+      document.title = "Written Methods Practice";
+      document.querySelector('pen-input[name="q7"]').closest("section").remove();
+      const link = document.getElementById("edition");
+      link.href = "?edition=7";
+      link.textContent = "Open the seven-question worksheet";
+    }
+  </script>
   <script src="../dist/pen-sheet.js"></script>
+  <script>
+    const editionLink = document.getElementById("edition");
+    let switching = false;
+    editionLink.addEventListener("click", async event => {
+      if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      if (switching) return;
+      switching = true;
+      try {
+        const saved = await window.PenSheet?.flushSave?.().catch(() => false);
+        if (window.PenSheet?.isChecking?.() && !confirm("Your work is still being checked. Cancel to wait for feedback, or switch worksheets without receiving it.")) return;
+        if (saved || confirm("Your latest changes are not saved. Cancel to stay here and use Save work (PDF). Switch worksheets anyway?")) {
+          location.assign(editionLink.href);
+        }
+      } finally {
+        switching = false;
+      }
+    });
+  </script>
 </body>
 </html>

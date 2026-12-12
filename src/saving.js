@@ -1,16 +1,6 @@
 const __mod_saving = (() => {
 const RECHECK_MS = 200;
 const USED_KEY = "hwq-used"; // key → when it was last used
-const A_QUIZ = /^((?:hwq|pen):[0-9a-z]+)(:session)?$/; // not the page's settings, or anything else at this address
-function isFinished(key) {
-try {
-const penPage = key.startsWith("pen:");
-const session = JSON.parse(localStorage.getItem(penPage ? key : `${key}:session`));
-return Boolean(session?.graded && (penPage || session.handedIn === true));
-} catch {
-return false;
-}
-}
 function usedAt() {
 try {
 return JSON.parse(localStorage.getItem(USED_KEY)) ?? {};
@@ -26,39 +16,25 @@ try {
 localStorage.setItem(USED_KEY, JSON.stringify(used));
 } catch {} // full: then this one just looks older than it is
 }
-function makeRoom(mine, removed) {
-const used = usedAt();
-const quizzes = Object.keys(localStorage).filter((k) => !k.endsWith(":session") && A_QUIZ.test(k) && k !== mine && isFinished(k));
-if (!quizzes.length) return false;
-const [goes] = quizzes.sort((a, b) => (used[a] ?? 0) - (used[b] ?? 0));
-for (const k of [goes, `${goes}:session`]) {
-const value = localStorage.getItem(k);
-if (value === null) continue;
-removed.push([k, value]);
-localStorage.removeItem(k);
-}
-return true;
-}
+// A worksheet can be open in more than one tab. Keep the exact snapshot
+// this tab loaded or wrote. Verification reads must not adopt a newer copy.
+const snapshots = new Map();
 const browserStore = {
+conflict: false,
 async get(key) {
 const value = localStorage.getItem(key);
+if (!snapshots.has(key)) snapshots.set(key, value);
 markUsed(key);
 return value;
 },
 async set(key, value) {
-const mine = A_QUIZ.exec(key)?.[1]; // a setting isn't worth anyone's work
-const removed = [];
-for (;;) {
-try {
+const current = localStorage.getItem(key);
+this.conflict = current !== null && current !== snapshots.get(key) && current !== value;
+if (this.conflict) throw new Error("Worksheet changed in another tab");
+// A completed review may be the learner's only copy. Let keptWrites
+// report a quota failure without touching any other worksheet.
 localStorage.setItem(key, value);
-break;
-} catch (err) {
-if (!/quota/i.test(err?.name) || !mine || !makeRoom(mine, removed)) {
-for (const [k, v] of removed) localStorage.setItem(k, v); // it won't fit whatever goes, so nothing need
-throw err;
-}
-}
-}
+snapshots.set(key, value);
 markUsed(key);
 },
 };
@@ -111,10 +87,11 @@ function saveLater({ write, writing, after }) {
 let timer = 0;
 let waiting = false; // a change that isn't saved yet
 let postponed = false; // it was time, but the pen was down
+let pending;
 const now = () => {
 clearTimeout(timer);
 waiting = postponed = false;
-write();
+pending = write();
 };
 const atEase = () => {
 if (!writing()) return now();
@@ -128,6 +105,18 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
 window.addEventListener("pagehide", leaving);
 return {
 now,
+async flush(retry = false) {
+// A slow write can overlap a new stroke or a later autosave.
+let current;
+do {
+// A visible stroke or erasure is only committed when the pointer lifts.
+while (writing()) await new Promise((resolve) => setTimeout(resolve, RECHECK_MS));
+if (waiting || retry) now();
+retry = false;
+current = pending;
+await current;
+} while (writing() || waiting || current !== pending);
+},
 save() {
 clearTimeout(timer);
 waiting = true;

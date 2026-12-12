@@ -71,7 +71,8 @@ fingerScrolls: "Finger scrolls",
 fingersNowScroll: "Stylus found: only the pen writes now, fingers scroll. Menu → Finger scrolls switches back.",
 saved: "Saved in this browser",
 savedWithPage: "Saved with this page",
-unsaved: "This page can't keep your work here: hand in before you close it.",
+unsaved: "Your latest changes are not saved. Use Save work (PDF) before leaving this page.",
+saveConflict: "Another tab saved different work. Your changes here are not saved. Save a PDF before reloading.",
 notWhatIWrote: "That's not what I wrote",
 whatDidYouWrite: "What did you write?",
 checkAgain: "Check again",
@@ -173,6 +174,7 @@ const variants = new Map(); // pen-input name -> { spec, values }: the numbers t
 let activeFieldId = null;
 let activeFieldSince = 0;
 let scratchpadData = null;
+let scratchpad = null;
 let studentName = "";
 let attempts = [];
 function flushFieldTime() {
@@ -221,11 +223,12 @@ followUps,
 graded,
 focusQ: focusMode ? penInputs()[focusIndex]?.name ?? null : null,
 };
-keep(storeKey(), JSON.stringify(saved));
+const written = keep(storeKey(), JSON.stringify(saved));
 const answers = [...penInputs().map((p) => !p.pad.isEmpty), ...Object.values(saved.typed).map((v) => Boolean(v?.length))];
 reportProgress(answers.filter(Boolean).length, answers.length);
+return written;
 },
-writing: () => penInputs().some((p) => p.pad.active),
+writing: () => scratchpad?.active || penInputs().some((p) => p.pad.active),
 after: 800,
 });
 const save = () => saver.save();
@@ -236,7 +239,9 @@ showSaveStatus();
 });
 function showSaveStatus() {
 if (storageWorks === null) return;
-const text = storageWorks ? word(artifactStorage ? "savedWithPage" : "saved") : word("unsaved");
+const topbar = document.getElementById("pen-task-topbar");
+if (topbar && updateTaskWarning(topbar)) scheduleTaskRefit();
+const text = storageWorks ? word(artifactStorage ? "savedWithPage" : "saved") : word(storage.conflict ? "saveConflict" : "unsaved");
 let lines = [...document.querySelectorAll(".pen-save")];
 if (!lines.length && !storageWorks) {
 const first = document.querySelector("pen-input");
@@ -1625,6 +1630,14 @@ return file.text();
 function importState(input) {
 const data = typeof input === "string" ? JSON.parse(input) : input;
 if (!data || typeof data !== "object") throw new Error("Invalid pen-sheet backup file");
+// Editioned worksheets opt in. PDF and legacy JSON exports include every
+// pad, even empty ones, whereas a partial review can omit grades.
+if (document.documentElement.hasAttribute("data-pen-match-fields")) {
+const pads = penInputs();
+const count = Object.keys(data.pens ?? {}).length;
+if (count && count !== pads.length) throw new Error(`Open the ${count}-question worksheet first, then open this file again`);
+if (!count || pads.some((p) => !Object.hasOwn(data.pens, p.name))) throw new Error("This file belongs to a different worksheet");
+}
 if (retryState) {
 clearRetryState();
 run++; // a hand-in still on its way belongs to the work being replaced
@@ -1711,12 +1724,13 @@ save();
 return true;
 }
 function openScratchpad() {
-document.getElementById("pen-scratch-backdrop")?.remove();
+if (scratchpad) return;
 let pad;
 const close = () => {
 if (pad) {
 scratchpadData = { ...pad.toJSON(), paper: pad.paper };
 pad.destroy();
+scratchpad = null;
 pad = null;
 save();
 }
@@ -1776,6 +1790,7 @@ if (e.target === backdrop) close();
 card,
 );
 document.body.append(backdrop);
+scratchpad = pad;
 pad.layout();
 }
 function closeManualReview() {
@@ -2007,7 +2022,7 @@ try {
 importState(await readSavedWork(file));
 openManualReview();
 } catch (err) {
-status(h("p", { role: "alert" }, `Could not load student work (${String(err?.message || "invalid file").slice(0, 100)}).`));
+note(h("p", { role: "alert" }, `Could not load student work (${String(err?.message || "invalid file").slice(0, 100)}).`));
 }
 },
 });
@@ -2510,6 +2525,32 @@ toolbarHome = { parent: tb.parentNode, next: tb.nextSibling };
 if (beforeEl && beforeEl.parentNode === topbar) topbar.insertBefore(tb, beforeEl);
 else topbar.append(tb);
 }
+function updateTaskDot(dot, el, idx) {
+const answered = !el.pad.isEmpty;
+const marked = Boolean(el.name && flagged.has(el.name));
+const name = labelOf(el) || el.name || "";
+setAttr(dot, "data-answered", answered);
+setAttr(dot, "data-flagged", marked);
+setAttr(dot, "title", `${idx + 1}. ${name} · ${answered ? "answered" : "unanswered"}${marked ? " · flagged" : ""}`);
+setAttr(dot, "aria-label", `Question ${idx + 1}, ${answered ? "answered" : "unanswered"}${marked ? ", flagged" : ""}`);
+}
+// The submit section is hidden on earlier questions. Keep failures in the
+// fixed header too, including when navigation rebuilds it between saves.
+function updateTaskWarning(topbar) {
+const warning = topbar.querySelector(".pen-save-warn");
+if (storageWorks === false) {
+const text = word(storage.conflict ? "saveConflict" : "unsaved");
+if (warning?.textContent === text) return false;
+if (warning) warning.textContent = text;
+else topbar.append(h("span", { class: "pen-save-warn", role: "alert" }, text));
+return true;
+}
+if (storageWorks && warning) {
+warning.remove();
+return true;
+}
+return false;
+}
 function applyFocusMode() {
 undockToolbar();
 document.querySelectorAll(".pen-focus-hidden").forEach((n) => n.classList.remove("pen-focus-hidden"));
@@ -2592,6 +2633,7 @@ curPts ? h("span", { class: "pen-task-pts" }, `${curPts} pt${curPts === 1 ? "" :
 actions,
 );
 dockToolbar(topbar, actions);
+updateTaskWarning(topbar);
 document.body.prepend(topbar);
 requestAnimationFrame(() => {
 const a = document.activeElement;
@@ -2600,23 +2642,18 @@ if (topbar.isConnected && (!a || a === document.body || !a.getClientRects().leng
 document.documentElement.style.setProperty("--pen-task-top", `${topbar.offsetHeight}px`); // the bar wraps to two rows on a phone
 if (groups.length > 1) {
 const dots = groups.map((g, idx) => {
-const answered = !g.el.pad.isEmpty;
-const marked = Boolean(g.el.name && flagged.has(g.el.name));
-const name = labelOf(g.el) || g.el.name || "";
-return h(
+const dot = h(
 "button",
 {
 type: "button",
 class: "pen-task-dot",
-"data-answered": String(answered),
-"data-flagged": String(marked),
 ...(idx === focusIndex ? { "aria-current": "step" } : {}),
-title: `${idx + 1}. ${name}${answered ? " · answered" : ""}${marked ? " · flagged" : ""}`,
-"aria-label": `Question ${idx + 1}${answered ? ", answered" : ""}${marked ? ", flagged" : ""}`,
 onclick: () => goToTask(idx),
 },
 String(idx + 1),
 );
+updateTaskDot(dot, g.el, idx);
+return dot;
 });
 const bar = h(
 "div",
@@ -2648,6 +2685,22 @@ const others = bottom + window.scrollY + (parseFloat(getComputedStyle(document.b
 // A landscape phone has too little height for the usual 320px floor; keep at least 40% of the screen there.
 const floor = Math.min(320, Math.round(window.innerHeight * 0.4));
 cur.pad.setMinCssHeight(Math.max(floor, Math.floor(window.innerHeight - others) - 2));
+}
+let refitTimer = 0;
+function scheduleTaskRefit() {
+if (!focusMode) return;
+clearTimeout(refitTimer);
+refitTimer = setTimeout(function refit() {
+const group = focusGroups()[focusIndex];
+if (!focusMode || !group) return;
+if (group.el.pad.active) {
+refitTimer = setTimeout(refit, 250);
+return;
+}
+const topbar = document.getElementById("pen-task-topbar");
+if (topbar) document.documentElement.style.setProperty("--pen-task-top", `${topbar.offsetHeight}px`);
+fitTaskPad(group.el);
+}, 250);
 }
 const INK_COLORS = [
 ["#1f2937", "Black ink"],
@@ -3138,7 +3191,9 @@ document.querySelectorAll("pen-toolbar .pen-popover").forEach((p) => (p.hidden =
 document.querySelectorAll("pen-toolbar .pen-nav-btn").forEach((b) => b.setAttribute("aria-expanded", String(navOpen)));
 document.querySelectorAll("pen-toolbar .pen-nav-popover").forEach((p) => (p.hidden = !navOpen));
 const pad = currentPad();
-for (const p of penInputs()) {
+const dots = focusMode ? document.querySelectorAll("#pen-focus-bar .pen-task-dot") : null;
+for (const [idx, p] of penInputs().entries()) {
+if (dots?.[idx]) updateTaskDot(dots[idx], p, idx);
 p.undoBtn.disabled = !p.pad.canUndo || p.pad.readOnly;
 p.redoBtn.disabled = !p.pad.canRedo || p.pad.readOnly;
 p.pad.el.classList.toggle("pen-pad-active", p.pad === pad && !p.pad.readOnly);
@@ -3149,7 +3204,7 @@ setAttr(p.flagBtn, "aria-pressed", isFlagged);
 setAttr(p.flagBtn, "title", word(isFlagged ? "unflag" : "flag"));
 }
 if (p.expandBtn) {
-const inPane = focusMode && focusGroups()[focusIndex]?.el === p;
+const inPane = focusMode && idx === focusIndex;
 setAttr(p.expandBtn, "aria-pressed", inPane);
 setText(p.expandBtn, inPane ? `⤡ ${word("focusOff")}` : `⤢ ${word("focusOn")}`);
 setAttr(p.expandBtn, "title", inPane ? "Leave full screen (Esc or Back)" : "Open this task in full screen");
@@ -3543,7 +3598,7 @@ menuOpen = false;
 refreshTools();
 tell(h("p", { class: "pen-sheet-msg" }, `✓ Restored backup from ${file.name}`));
 } catch (err) {
-status(h("p", { role: "alert" }, `Could not load backup (${String(err?.message || "invalid file").slice(0, 100)}).`));
+note(h("p", { role: "alert" }, `Could not load backup (${String(err?.message || "invalid file").slice(0, 100)}).`));
 }
 },
 });
@@ -3683,7 +3738,8 @@ if (this.copyBtn) this.copyBtn.hidden = !this.pad.strokes.some(isText);
 const switched = activePad !== this.pad;
 activePad = this.pad;
 maybeAutoStartTimer();
-if (calm() && !switched && this.pad.strokes.length > 1) {
+// Undo can restore a whole answer in one step. Refresh its progress and redo control now.
+if (calm() && !switched && this.pad.strokes.length > 1 && !this.pad.canRedo) {
 if (this.undoBtn.disabled) this.undoBtn.disabled = false;
 if (!this.redoBtn.disabled && !this.pad.canRedo) this.redoBtn.disabled = true;
 scheduleQuietRefresh();
@@ -4297,6 +4353,11 @@ refreshTools();
 }
 }
 const PenSheet = {
+isChecking: () => inputsLocked && !graded,
+async flushSave() {
+await saver.flush(storageWorks === false);
+return storageWorks !== false;
+},
 handIn,
 reopen,
 freshRetake,
@@ -4413,22 +4474,7 @@ refreshTools();
 };
 document.addEventListener("pointerdown", dismissMenusOutside);
 document.addEventListener("touchstart", dismissMenusOutside, { passive: true });
-let refitTimer = 0;
-window.addEventListener("resize", () => {
-if (!focusMode) return;
-clearTimeout(refitTimer);
-refitTimer = setTimeout(function refit() {
-const group = focusGroups()[focusIndex];
-if (!focusMode || !group) return;
-if (group.el.pad.active) {
-refitTimer = setTimeout(refit, 250);
-return;
-}
-const topbar = document.getElementById("pen-task-topbar");
-if (topbar) document.documentElement.style.setProperty("--pen-task-top", `${topbar.offsetHeight}px`); // the bar rewraps on rotation
-fitTaskPad(group.el);
-}, 250);
-});
+window.addEventListener("resize", scheduleTaskRefit);
 document.addEventListener("scholar:swipe", (e) => {
 // Only the question on screen turns; a swipe on the scratchpad or another overlay pad stays there.
 if (!focusMode || menuOpen || navOpen || (e.detail?.startedAt ?? -1) <= menusClosedAt || !focusGroups()[focusIndex]?.el.contains(e.target)) return;
