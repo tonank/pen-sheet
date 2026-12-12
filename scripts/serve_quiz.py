@@ -182,7 +182,21 @@ def clean_expects(expects):
         return None
     if not all(isinstance(q, dict) and plain([q.get("id")]) and plain(q.get("images") or []) for q in questions):
         return None
-    return {"kind": expects["kind"], "images": images, "questions": [{"id": q["id"], "images": q.get("images") or []} for q in questions]}
+    return {
+        "kind": expects["kind"], "images": images,
+        "acceptsUnscored": expects.get("acceptsUnscored") is True,
+        "questions": [{"id": q["id"], "images": q.get("images") or []} for q in questions],
+    }
+
+
+def unscored_reading(expects, grade):
+    # Older standalone quizzes count a missing verdict as incorrect.
+    reading = grade.get("readAs")
+    return expects.get("acceptsUnscored") is True and (
+        grade.get("readUnsure") is True or (
+            grade.get("readUnsure") is not False and isinstance(reading, str) and "[?]" in reading
+        )
+    )
 
 
 def reply_problems(expects, reply):
@@ -208,11 +222,7 @@ def reply_problems(expects, reply):
         qid = grade["id"]
         seen.add(qid)
         verdict = grade.get("verdict")
-        reading = grade.get("readAs")
-        unsure = grade.get("readUnsure") is True or (
-            grade.get("readUnsure") is not False and isinstance(reading, str) and "[?]" in reading
-        )
-        if verdict not in VERDICTS and not (unsure and "verdict" not in grade):
+        if verdict not in VERDICTS and not ("verdict" not in grade and unscored_reading(expects, grade)):
             problems.append(f'{qid}: "verdict" must be one of {", ".join(VERDICTS)} (the page would count anything else as wrong).')
         if "points" in grade and (isinstance(grade["points"], bool) or not isinstance(grade["points"], (int, float))):
             problems.append(f'{qid}: "points" must be a number.')
@@ -549,7 +559,9 @@ class Inbox:
                 blocks.append(png)
             else:
                 raise ValueError("unknown content block")
-        digest = fingerprint(content)
+        expects = clean_expects(expects)
+        # Never reuse an omitted-verdict reply for a client that requires one.
+        digest = fingerprint([content, "acceptsUnscored"] if expects and expects["acceptsUnscored"] else content)
         size = sum(len(b.encode("utf-8", "replace") if isinstance(b, str) else b) for b in blocks)
         # Four hand-ins of the same work at once are one request, and each is whole before it's seen.
         with self.adding:
@@ -575,7 +587,7 @@ class Inbox:
             prompt = self.folder / f"request-{rid}.md"
             write_whole(prompt, "\n\n".join(parts))
             now = time.time()
-            req = {"id": rid, "hash": digest, "created": now, "prompt": str(prompt), "images": images, "expects": clean_expects(expects), "page": self.page_now()}
+            req = {"id": rid, "hash": digest, "created": now, "prompt": str(prompt), "images": images, "expects": expects, "page": self.page_now()}
             write_whole(self.folder / f"request-{rid}.json", json.dumps(req))
             self.stored += size
             with self.changed:
@@ -1448,7 +1460,10 @@ def graded_quizzes(folder):
             if isinstance(said, dict) and isinstance(said.get("questions"), list):
                 # "That's not what I wrote": the grading put right, not another try.
                 misread = prompt.exists() and "you misread their handwriting" in prompt.read_text(encoding="utf-8", errors="replace")
-                grades.append((int(req.get("id", 0)), req.get("created") or 0, said["questions"], asked, misread, req.get("page")))
+                assessed = [g for g in said["questions"] if isinstance(g, dict) and g.get("verdict") in VERDICTS
+                            and not unscored_reading(req["expects"], g)]
+                if assessed:
+                    grades.append((int(req.get("id", 0)), req.get("created") or 0, assessed, asked, misread, req.get("page")))
         # A new quiz built under the same name keeps the old one's requests: each is its own quiz.
         versions = {}
         for g in sorted(grades, key=lambda g: g[0]):

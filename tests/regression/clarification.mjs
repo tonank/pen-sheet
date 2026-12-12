@@ -31,7 +31,8 @@ try {
     await page.evaluate(() => window.PenSheet.handIn());
     const before = await history();
     assert.equal(before.length, prior.length + Number(mixed));
-    assert.equal(await page.evaluate(() => window.review.summary), "Old summary");
+    assert.equal(await page.evaluate(() => window.review.summary), "");
+    assert.doesNotMatch(await page.evaluate(() => window.PenSheet.studyNotes()), /Old summary|Old report/);
     const clarify = async () => {
       const field = page.locator('.pen-feedback[data-for="q1"]');
       await field.locator(".pen-misread").click();

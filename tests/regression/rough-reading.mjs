@@ -37,7 +37,8 @@ try {
     await page.goto(server.base);
     await page.waitForFunction(() => document.querySelector("pen-input")?.pad?.laidOutWidth);
     await page.evaluate(mode => {
-      window.PenSheet.configure({ mode, grader: ({ content, submission }) => {
+      window.PenSheet.configure({ mode, grader: ({ content, submission, expects }) => {
+        window.acceptsUnscored = expects.acceptsUnscored;
         window.requestText = content.map(b => b.text).join(" ");
         if (submission.dispute) return JSON.stringify({ questions: [{ id: "q1", readAs: "42", verdict: "correct" }] });
         return JSON.stringify({ summary: "Score was 1/2", [submission.files ? "report" : "markdown"]: "Question one was wrong", questions: [
@@ -52,6 +53,7 @@ try {
       await pad.locator("canvas").first().click({ position: { x: 60, y: 80 } });
     }
     const result = await page.evaluate(() => window.PenSheet.handIn());
+    assert.equal(await page.evaluate(() => window.acceptsUnscored), true);
     assert.equal(result.grades.q1.unchecked, true);
     assert.equal(result.grades.q1.verdict, "");
     assert.deepEqual(result.marks.q1, []);

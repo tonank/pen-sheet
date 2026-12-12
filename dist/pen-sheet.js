@@ -3075,7 +3075,7 @@ look(true); // the server counts the page as opened only now: an agent fetching 
 setInterval(() => look(), NEW_QUIZ_EVERY_MS);
 document.addEventListener("visibilitychange", () => look());
 }
-const expectsGrades = (items) => ({ kind: "grade", questions: items.map(({ q, inks = [] }) => ({ id: String(q.id), images: inks.map((ink) => ink.id) })) });
+const expectsGrades = (items) => ({ kind: "grade", acceptsUnscored: true, questions: items.map(({ q, inks = [] }) => ({ id: String(q.id), images: inks.map((ink) => ink.id) })) });
 function reportProgress(answered, total) {
 const agent = localAgent();
 if (!agent) return;
@@ -3818,7 +3818,6 @@ const list = Array.isArray(reply?.questions)
 : [];
 const byId = new Map(list.map((g) => [String(g?.id), g]));
 const grades = {};
-let withheldScore = false;
 for (const q of questions) {
 const g = byId.get(String(q.id));
 if (!g) continue;
@@ -3826,7 +3825,6 @@ const readAs = typeof g.readAs === "string" ? g.readAs.trim() : "";
 // Older graders only mark unreadable characters. An explicit false means
 // the ambiguity was incidental (for example a crossed-out calculation).
 if (g.readUnsure === true || (g.readUnsure !== false && readAs.includes("[?]"))) {
-if (g.verdict || g.points != null || (typeof g.badge === "string" && g.badge.trim())) withheldScore = true;
 const feedback = "Not checked. I couldn't read this confidently. Please clarify the unclear part or rewrite it.";
 grades[q.id] = { verdict: "", badge: "", points: 0, unchecked: true, readUnsure: true,
 readAs: readAs || "[?]", feedback, comment: feedback, marks: [], ideas: [] };
@@ -3872,9 +3870,9 @@ ideas:
 marks: Array.isArray(g.marks) ? g.marks.filter((m) => m && typeof m === "object") : [],
 };
 }
-// A grader that scored unreadable ink may have counted it anywhere in
-// the whole-sheet prose. Keep the reliable per-question feedback instead.
-if (withheldScore) return { grades, summary: "", markdown: "" };
+// Even prose-only coaching may count an unreadable answer. Keep the
+// per-question feedback, since we cannot verify the whole-sheet total.
+if (Object.values(grades).some(g => g.readUnsure)) return { grades, summary: "", markdown: "" };
 const summary = typeof reply?.summary === "string" ? reply.summary.trim() : "";
 const markdown = typeof reply?.markdown === "string" ? reply.markdown.trim() : typeof reply?.report === "string" ? reply.report.trim() : "";
 return { grades, summary, markdown };
@@ -6584,6 +6582,15 @@ return file.text();
 }
 function importState(input) {
 const data = typeof input === "string" ? JSON.parse(input) : input;
+// Validate ink before replacing any pad or invalidating an in-flight hand-in.
+for (const snap of [...Object.values(data?.pens ?? {}), data?.scratchpad]) {
+if (snap?.strokes === undefined) continue;
+if (!Array.isArray(snap.strokes) || snap.strokes.some(s =>
+!Array.isArray(s?.points) || !s.points.length || s.points.some(pt =>
+!Array.isArray(pt) || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])))) {
+throw new Error("Invalid handwriting in backup");
+}
+}
 if (!data || typeof data !== "object") throw new Error("Invalid pen-sheet backup file");
 if (retryState) {
 clearRetryState();

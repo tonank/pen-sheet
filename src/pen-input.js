@@ -1646,6 +1646,15 @@ return file.text();
 }
 function importState(input) {
 const data = typeof input === "string" ? JSON.parse(input) : input;
+// Validate ink before replacing any pad or invalidating an in-flight hand-in.
+for (const snap of [...Object.values(data?.pens ?? {}), data?.scratchpad]) {
+if (snap?.strokes === undefined) continue;
+if (!Array.isArray(snap.strokes) || snap.strokes.some(s =>
+!Array.isArray(s?.points) || !s.points.length || s.points.some(pt =>
+!Array.isArray(pt) || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])))) {
+throw new Error("Invalid handwriting in backup");
+}
+}
 if (!data || typeof data !== "object") throw new Error("Invalid pen-sheet backup file");
 if (retryState) {
 clearRetryState();

@@ -17,6 +17,22 @@ try {
     window.pending = window.PenSheet.handIn();
   });
   await page.waitForFunction(() => !!window.finish);
+  const damaged = structuredClone(backup);
+  damaged.pens.q2.strokes[0].points = [null];
+  await assert.rejects(page.evaluate(state => window.PenSheet.importState(state), damaged));
+  const current = await page.evaluate(async () => {
+    window.finish(JSON.stringify({ questions: [{ id: "q1", verdict: "correct" }] }));
+    await window.pending;
+    return window.PenSheet.exportState();
+  });
+  assert.equal(current.graded?.grades.q1.verdict, "correct");
+  assert.equal(current.pens.q1.strokes.length, 1);
+  await page.evaluate(() => {
+    window.PenSheet.reopen();
+    window.finish = null;
+    window.pending = window.PenSheet.handIn();
+  });
+  await page.waitForFunction(() => !!window.finish);
   await page.evaluate(async backup => {
     window.PenSheet.importState(backup);
     window.finish(JSON.stringify({ questions: [
