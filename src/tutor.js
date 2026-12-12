@@ -975,7 +975,7 @@ const readAs = typeof g.readAs === "string" ? g.readAs.trim() : "";
 // Older graders only mark unreadable characters. An explicit false means
 // the ambiguity was incidental (for example a crossed-out calculation).
 if (g.readUnsure === true || (g.readUnsure !== false && readAs.includes("[?]"))) {
-if (g.verdict || g.points != null) withheldScore = true;
+if (g.verdict || g.points != null || (typeof g.badge === "string" && g.badge.trim())) withheldScore = true;
 const feedback = "Not checked. I couldn't read this confidently. Please clarify the unclear part or rewrite it.";
 grades[q.id] = { verdict: "", badge: "", points: 0, unchecked: true, readUnsure: true,
 readAs: readAs || "[?]", feedback, comment: feedback, marks: [], ideas: [] };

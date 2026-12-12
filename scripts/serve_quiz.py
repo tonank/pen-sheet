@@ -208,7 +208,11 @@ def reply_problems(expects, reply):
         qid = grade["id"]
         seen.add(qid)
         verdict = grade.get("verdict")
-        if verdict not in VERDICTS:
+        reading = grade.get("readAs")
+        unsure = grade.get("readUnsure") is True or (
+            grade.get("readUnsure") is not False and isinstance(reading, str) and "[?]" in reading
+        )
+        if verdict not in VERDICTS and not (unsure and "verdict" not in grade):
             problems.append(f'{qid}: "verdict" must be one of {", ".join(VERDICTS)} (the page would count anything else as wrong).')
         if "points" in grade and (isinstance(grade["points"], bool) or not isinstance(grade["points"], (int, float))):
             problems.append(f'{qid}: "points" must be a number.')

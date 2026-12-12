@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+import { CHROME, HERE } from "./env.mjs";
+import { serve } from "./serve.mjs";
+
+const server = await serve({ "/": HERE + "/sample.html", "/pen-sheet.js": process.argv[2] });
+const browser = await chromium.launch({ executablePath: CHROME });
+try {
+  const page = await browser.newPage();
+  await page.goto(server.base);
+  await page.waitForFunction(() => document.querySelector("pen-input")?.pad?.laidOutWidth);
+  await page.locator('[name=q2] canvas').first().click({ position: { x: 65, y: 80 } });
+  const backup = await page.evaluate(() => window.PenSheet.exportState());
+  await page.locator('[name=q1] canvas').first().click({ position: { x: 65, y: 80 } });
+  await page.evaluate(() => {
+    window.PenSheet.configure({ grader: () => new Promise(resolve => { window.finish = resolve; }) });
+    window.pending = window.PenSheet.handIn();
+  });
+  await page.waitForFunction(() => !!window.finish);
+  await page.evaluate(async backup => {
+    window.PenSheet.importState(backup);
+    window.finish(JSON.stringify({ questions: [
+      { id: "q1", verdict: "incorrect" }, { id: "q2", readAs: "4[?]", readUnsure: true },
+    ] }));
+    await window.pending;
+  }, backup);
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await page.waitForFunction(() => document.querySelector("[name=q2]")?.pad?.strokes.length);
+    const restored = await page.evaluate(() => window.PenSheet.exportState());
+    assert.equal(restored.graded, null);
+    assert.deepEqual(restored.attempts, backup.attempts);
+    assert.deepEqual(restored.pens.q1.strokes, []);
+    assert.deepEqual(restored.pens.q2.strokes, backup.pens.q2.strokes);
+  }
+  console.log("RESTORE_PENDING_OK");
+} finally {
+  await browser.close();
+  server.close();
+}

@@ -1649,9 +1649,9 @@ const data = typeof input === "string" ? JSON.parse(input) : input;
 if (!data || typeof data !== "object") throw new Error("Invalid pen-sheet backup file");
 if (retryState) {
 clearRetryState();
-run++; // a hand-in still on its way belongs to the work being replaced
 document.querySelectorAll("pen-submit .pen-send").forEach((b) => b.dataset.label && (b.textContent = b.dataset.label));
 }
+run++; // Pending grades belong to the work being replaced, including ordinary hand-ins.
 flagged.clear();
 if (Array.isArray(data.flagged)) data.flagged.forEach((id) => flagged.add(String(id)));
 confidences.clear();

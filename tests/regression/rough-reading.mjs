@@ -42,7 +42,8 @@ try {
         if (submission.dispute) return JSON.stringify({ questions: [{ id: "q1", readAs: "42", verdict: "correct" }] });
         return JSON.stringify({ summary: "Score was 1/2", [submission.files ? "report" : "markdown"]: "Question one was wrong", questions: [
           { id: "q1", ...(mode === "strict" ? { readUnsure: true, readAs: "47" } : { readAs: "4[?]" }),
-            verdict: "incorrect", feedback: "You got this wrong.", marks: [{ image: "q1", kind: "cross", x: 0.4, y: 0.5 }] },
+            ...(mode === "coach" ? { badge: "0/10" } : { verdict: "incorrect" }),
+            feedback: "You got this wrong.", marks: [{ image: "q1", kind: "cross", x: 0.4, y: 0.5 }] },
           { id: "q2", readAs: "[?] crossed out, then 12", readUnsure: false, verdict: "correct" },
         ] });
       } });
@@ -79,6 +80,16 @@ try {
     assert.equal(upload.fromUpload, true);
     assert.equal(upload.grades.q1.unchecked, true);
     await checkNarrative(upload);
+    const certain = await page.evaluate(async () => {
+      window.PenSheet.configure({ grader: () => JSON.stringify({
+        summary: "Both checked", markdown: "Well done",
+        questions: [{ id: "q1", readAs: "42", badge: "10/10" }, { id: "q2", verdict: "correct" }],
+      }) });
+      window.PenSheet.reopen();
+      return window.PenSheet.handIn();
+    });
+    assert.equal(certain.summary, "Both checked");
+    assert.equal(certain.markdown, "Well done");
     assert.deepEqual(errors, []);
     await page.close();
   }

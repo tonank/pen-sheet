@@ -3826,7 +3826,7 @@ const readAs = typeof g.readAs === "string" ? g.readAs.trim() : "";
 // Older graders only mark unreadable characters. An explicit false means
 // the ambiguity was incidental (for example a crossed-out calculation).
 if (g.readUnsure === true || (g.readUnsure !== false && readAs.includes("[?]"))) {
-if (g.verdict || g.points != null) withheldScore = true;
+if (g.verdict || g.points != null || (typeof g.badge === "string" && g.badge.trim())) withheldScore = true;
 const feedback = "Not checked. I couldn't read this confidently. Please clarify the unclear part or rewrite it.";
 grades[q.id] = { verdict: "", badge: "", points: 0, unchecked: true, readUnsure: true,
 readAs: readAs || "[?]", feedback, comment: feedback, marks: [], ideas: [] };
@@ -6587,9 +6587,9 @@ const data = typeof input === "string" ? JSON.parse(input) : input;
 if (!data || typeof data !== "object") throw new Error("Invalid pen-sheet backup file");
 if (retryState) {
 clearRetryState();
-run++; // a hand-in still on its way belongs to the work being replaced
 document.querySelectorAll("pen-submit .pen-send").forEach((b) => b.dataset.label && (b.textContent = b.dataset.label));
 }
+run++; // Pending grades belong to the work being replaced, including ordinary hand-ins.
 flagged.clear();
 if (Array.isArray(data.flagged)) data.flagged.forEach((id) => flagged.add(String(id)));
 confidences.clear();
