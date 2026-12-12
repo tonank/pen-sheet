@@ -236,6 +236,8 @@ showSaveStatus();
 });
 function showSaveStatus() {
 if (storageWorks === null) return;
+const topbar = document.getElementById("pen-task-topbar");
+if (topbar && updateTaskWarning(topbar)) scheduleTaskRefit();
 const text = storageWorks ? word(artifactStorage ? "savedWithPage" : "saved") : word("unsaved");
 let lines = [...document.querySelectorAll(".pen-save")];
 if (!lines.length && !storageWorks) {
@@ -2527,6 +2529,20 @@ setAttr(dot, "data-flagged", marked);
 setAttr(dot, "title", `${idx + 1}. ${name} · ${answered ? "answered" : "unanswered"}${marked ? " · flagged" : ""}`);
 setAttr(dot, "aria-label", `Question ${idx + 1}, ${answered ? "answered" : "unanswered"}${marked ? ", flagged" : ""}`);
 }
+// The submit section is hidden on earlier questions. Keep failures in the
+// fixed header too, including when navigation rebuilds it between saves.
+function updateTaskWarning(topbar) {
+const warning = topbar.querySelector(".pen-save-warn");
+if (storageWorks === false && !warning) {
+topbar.append(h("span", { class: "pen-save-warn", role: "alert" }, word("unsaved")));
+return true;
+}
+if (storageWorks && warning) {
+warning.remove();
+return true;
+}
+return false;
+}
 function applyFocusMode() {
 undockToolbar();
 document.querySelectorAll(".pen-focus-hidden").forEach((n) => n.classList.remove("pen-focus-hidden"));
@@ -2609,6 +2625,7 @@ curPts ? h("span", { class: "pen-task-pts" }, `${curPts} pt${curPts === 1 ? "" :
 actions,
 );
 dockToolbar(topbar, actions);
+updateTaskWarning(topbar);
 document.body.prepend(topbar);
 requestAnimationFrame(() => {
 const a = document.activeElement;
@@ -2660,6 +2677,22 @@ const others = bottom + window.scrollY + (parseFloat(getComputedStyle(document.b
 // A landscape phone has too little height for the usual 320px floor; keep at least 40% of the screen there.
 const floor = Math.min(320, Math.round(window.innerHeight * 0.4));
 cur.pad.setMinCssHeight(Math.max(floor, Math.floor(window.innerHeight - others) - 2));
+}
+let refitTimer = 0;
+function scheduleTaskRefit() {
+if (!focusMode) return;
+clearTimeout(refitTimer);
+refitTimer = setTimeout(function refit() {
+const group = focusGroups()[focusIndex];
+if (!focusMode || !group) return;
+if (group.el.pad.active) {
+refitTimer = setTimeout(refit, 250);
+return;
+}
+const topbar = document.getElementById("pen-task-topbar");
+if (topbar) document.documentElement.style.setProperty("--pen-task-top", `${topbar.offsetHeight}px`);
+fitTaskPad(group.el);
+}, 250);
 }
 const INK_COLORS = [
 ["#1f2937", "Black ink"],
@@ -4428,22 +4461,7 @@ refreshTools();
 };
 document.addEventListener("pointerdown", dismissMenusOutside);
 document.addEventListener("touchstart", dismissMenusOutside, { passive: true });
-let refitTimer = 0;
-window.addEventListener("resize", () => {
-if (!focusMode) return;
-clearTimeout(refitTimer);
-refitTimer = setTimeout(function refit() {
-const group = focusGroups()[focusIndex];
-if (!focusMode || !group) return;
-if (group.el.pad.active) {
-refitTimer = setTimeout(refit, 250);
-return;
-}
-const topbar = document.getElementById("pen-task-topbar");
-if (topbar) document.documentElement.style.setProperty("--pen-task-top", `${topbar.offsetHeight}px`); // the bar rewraps on rotation
-fitTaskPad(group.el);
-}, 250);
-});
+window.addEventListener("resize", scheduleTaskRefit);
 document.addEventListener("scholar:swipe", (e) => {
 // Only the question on screen turns; a swipe on the scratchpad or another overlay pad stays there.
 if (!focusMode || menuOpen || navOpen || (e.detail?.startedAt ?? -1) <= menusClosedAt || !focusGroups()[focusIndex]?.el.contains(e.target)) return;

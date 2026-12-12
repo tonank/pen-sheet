@@ -9,6 +9,7 @@ fail=0
 command -v timeout >/dev/null || timeout() { shift; "$@"; }
 check() { local name="$1" out="$2" pattern="$3"; if grep -qE "$pattern" <<<"$out"; then echo "PASS $name"; else echo "FAIL $name"; echo "$out" | tail -8 | sed 's/^/    /'; fail=1; fi; }
 node --check "$D" || fail=1
+out=$(timeout 60 node pane-save.mjs "$D" 2>&1); check "pane: save failures stay visible across questions until recovery" "$out" "PANE_SAVE_OK"
 node "$R/scripts/build.mjs" --check && echo "PASS build: dist/pen-sheet.js and skills/pen-sheet/SKILL.md match src/ and SKILL.md" || { echo "FAIL build: generated files are stale (run bun run build)"; fail=1; }
 out=$(timeout 60 node esm.mjs 2>&1); check "esm: import gives the same PenSheet, PenInput, InkPad and tools as the script tag" "$out" "ESM ALL_OK errors \[\]"
 out=$(node erase.mjs "$D" gpu 2>&1); check "erase: pixel-exact and fast" "$out" '"pixelDiffVsFullRedraw":0,"undoPixelDiff":0'
