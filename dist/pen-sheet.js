@@ -1441,6 +1441,10 @@ this.layout();
 toJSON() {
 return { height: this.height, strokes: this.strokes };
 }
+whenReady() {
+const img = (this.figure ?? this.band)?.img;
+return !img || (img.complete && img.naturalWidth) ? Promise.resolve() : img.decode?.().catch(() => {}) ?? Promise.resolve();
+}
 toPNG() {
 if (this.isEmpty) return null;
 let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -5196,6 +5200,7 @@ return group[0].value;
 }
 function restoreControls(typed = {}) {
 for (const [name, value] of Object.entries(typed)) {
+if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") continue;
 const picked = String(value).split(", ");
 for (const c of controls(name)) {
 if (c.type === "radio" || c.type === "checkbox") c.checked = picked.includes(c.value);
@@ -5582,6 +5587,7 @@ return words.join(" ").replace(/\s+/g, " ").trim().slice(0, 8000);
 }
 let graded = null;
 let inputsLocked = false;
+let handingIn = false;
 let run = 0;
 function lock(locked) {
 inputsLocked = locked;
@@ -5801,6 +5807,8 @@ status.hidden = false;
 status.setAttribute("role", "status");
 status.textContent = word("lookingAgain");
 try {
+await penInputs().find((p) => p.name === name)?.pad.whenReady?.();
+if (!wanted()) return;
 const items = fields().filter((it) => it.q.id === name);
 const meta = { title: document.title, pageText: pageText(), lang: pageLang(), feedbackLang: feedbackLang(), dispute: said };
 const request = pageRequest({ ...meta, items });
@@ -6069,13 +6077,17 @@ copyBtn.hidden = true;
 }
 }
 async function handIn() {
-if (inputsLocked) return graded; // pending or already graded: do not start another request
+if (inputsLocked || handingIn) return graded; // pending or already graded: do not start another request
+handingIn = true;
 let items;
 try {
+await Promise.all(penInputs().map((p) => p.pad.whenReady?.()));
 items = fields();
 } catch {
 status(h("p", { role: "alert" }, word("exportFailed")));
 return null;
+} finally {
+handingIn = false;
 }
 const retry = typeof activeRetryState === "function" ? activeRetryState() : null;
 const targetItems = retry ? items.filter((it) => retry.ids.has(it.q.id)) : items;
@@ -6593,15 +6605,23 @@ return file.text();
 function importState(input) {
 const data = typeof input === "string" ? JSON.parse(input) : input;
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
-if (data?.graded != null) {
+const optStr = value => value == null || typeof value === "string";
+const optNum = value => value == null || (typeof value === "number" && Number.isFinite(value));
+if (!record(data)) throw new Error("Invalid pen-sheet backup file");
+if (data.graded != null) {
 if (!record(data.graded)) throw new Error("Invalid review in backup");
-const { grades, marks = {}, summary = "", markdown = "" } = data.graded;
-if (!record(grades) || !Object.values(grades).every(record) ||
-!record(marks) || !Object.values(marks).every(list => Array.isArray(list) && list.every(record)) ||
-typeof summary !== "string" || typeof markdown !== "string") throw new Error("Invalid review in backup");
+const { grades, marks = {}, summary = "", markdown = "", elapsedSeconds, attemptId, attemptAt } = data.graded;
+const gradeTextKeys = ["verdict", "badge", "readAs", "feedback", "comment", "nudge", "solution", "correctAnswer", "nextTime", "misconception", "historyId"];
+const validGrade = g => record(g) && optNum(g.points) && gradeTextKeys.every(k => optStr(g[k]));
+const validMark = m => record(m) && [m.x, m.y, m.w, m.h].every(v => typeof v === "number" && Number.isFinite(v)) && optStr(m.kind) && optStr(m.note);
+if (!record(grades) || !Object.values(grades).every(validGrade) ||
+!record(marks) || !Object.values(marks).every(list => Array.isArray(list) && list.every(validMark)) ||
+typeof summary !== "string" || typeof markdown !== "string" || !optNum(elapsedSeconds) || !optStr(attemptId) || !optStr(attemptAt)) {
+throw new Error("Invalid review in backup");
+}
 }
 // Validate ink before replacing any pad or invalidating an in-flight hand-in.
-for (const snap of [...Object.values(data?.pens ?? {}), data?.scratchpad]) {
+for (const snap of [...Object.values(data.pens ?? {}), data.scratchpad]) {
 if (snap?.strokes === undefined) continue;
 if (!Array.isArray(snap.strokes) || snap.strokes.some(s =>
 !Number.isFinite(s?.size) || s.size <= 0 ||
@@ -6620,7 +6640,7 @@ document.querySelectorAll("pen-submit .pen-send").forEach((b) => b.dataset.label
 }
 run++; // Pending grades belong to the work being replaced, including ordinary hand-ins.
 flagged.clear();
-if (Array.isArray(data.flagged)) data.flagged.forEach((id) => flagged.add(String(id)));
+if (Array.isArray(data.flagged)) data.flagged.forEach((id) => typeof id === "string" && flagged.add(id));
 confidences.clear();
 if (data.confidence && typeof data.confidence === "object") {
 for (const [k, v] of Object.entries(data.confidence)) {
@@ -6643,7 +6663,7 @@ selfRubrics.clear();
 if (data.selfRubrics && typeof data.selfRubrics === "object") {
 for (const [k, arr] of Object.entries(data.selfRubrics)) {
 if (Array.isArray(arr)) {
-const nums = arr.map(Number).filter((n) => Number.isInteger(n) && n >= 1);
+const nums = arr.filter((n) => typeof n === "number" && Number.isInteger(n) && n >= 1);
 if (nums.length) selfRubrics.set(k, new Set(nums));
 }
 }
@@ -6653,13 +6673,12 @@ activeFieldId = null;
 activeFieldSince = 0;
 if (data.fieldTimes && typeof data.fieldTimes === "object") {
 for (const [k, v] of Object.entries(data.fieldTimes)) {
-const n = Number(v);
-if (Number.isFinite(n) && n > 0) fieldTimes.set(k, n);
+if (typeof v === "number" && Number.isFinite(v) && v > 0) fieldTimes.set(k, v);
 }
 }
 scratchpadData = data.scratchpad && typeof data.scratchpad === "object" ? data.scratchpad : null;
 studentName = typeof data.studentName === "string" ? data.studentName : "";
-attempts = Array.isArray(data.attempts) ? data.attempts.filter(record).slice(-10) : [];
+attempts = Array.isArray(data.attempts) ? data.attempts.filter((a) => record(a) && typeof a.pct === "number" && Number.isFinite(a.pct)).slice(-10) : [];
 followUps = Array.isArray(data.followUps) ? data.followUps.filter((m) => m && typeof m.text === "string") : [];
 if (data.typed && typeof data.typed === "object") restoreControls(data.typed);
 if (data.variants && typeof data.variants === "object") {

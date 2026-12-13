@@ -39,9 +39,13 @@ class LocalGrades(unittest.TestCase):
             inbox.mkdir()
             def submit(index, questions, correction=False):
                 request = inbox / f"request-{index}.json"
-                request.write_text(json.dumps({"id": index, "expects": {"kind": "grade", "acceptsUnscored": True}}))
+                expects = {"kind": "grade"} if correction else {"kind": "grade", "acceptsUnscored": True}
+                request.write_text(json.dumps({"id": index, "expects": expects}))
                 if correction:
-                    request.with_suffix(".md").write_text("The student says you misread their handwriting in this field.")
+                    request.with_suffix(".md").write_text(
+                        "In JSON set readUnsure to true on that question and omit its verdict, points and marks.\n"
+                        "The student says you misread their handwriting in this field."
+                    )
                 request.with_suffix(".reply.txt").write_text(json.dumps({"questions": questions}))
                 return graded_quizzes(Path(folder))
 
@@ -111,42 +115,99 @@ class LocalGrades(unittest.TestCase):
             directory.mkdir()
             inbox = Inbox(directory, page, None)
 
+            def png_bytes(tag):
+                return b"\x89PNG\r\n\x1a\n" + tag.encode()
+
             def submit(text, verdict, ink="first", **extra):
                 expects = {"kind": "grade", "acceptsUnscored": True, "questions": [{"id": "q1", "images": ["q1"]}], **extra}
-                png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + ink.encode()).decode()
+                png = base64.b64encode(png_bytes(ink)).decode()
                 rid = inbox.add([{"type": "text", "text": text}, {"type": "image", "source": {"data": png}}], expects=expects)
                 grade = {"id": "q1", "verdict": verdict}
                 (directory / f"request-{rid}.reply.txt").write_text(json.dumps({"questions": [grade]}))
-                return inbox.requests[rid]["historyId"]
+                return rid, inbox.requests[rid]["historyId"]
 
-            first = submit("first answer", "incorrect")
-            second = submit("second answer", "correct", "second")
+            first_rid, first = submit("first answer", "incorrect", "first-no-fig")
+            # A pre-upgrade backup (corrects="") updates the sole attempt and reuses its original saved PNG.
+            sole_rid, _ = submit("sole legacy recheck", "partial", "first-with-fig", corrects="")
+            self.assertEqual(Path(inbox.requests[sole_rid]["images"][0]).read_bytes(), png_bytes("first-no-fig"))
+            self.assertEqual(inbox.requests[sole_rid].get("correctsRequest"), first_rid)
+            self.assertEqual(graded_quizzes(Path(folder))[0]["first"]["q1"]["verdict"], "partial")
+
+            second_rid, second = submit("second answer", "correct", "second")
             self.assertNotEqual(first, second)
-            self.assertEqual(submit("first answer", "incorrect"), first)
-            submit("you misread their handwriting", "correct", corrects=first)
+            self.assertEqual(submit("first answer", "incorrect", "first-no-fig")[1], first)
+            # Even when the tablet sends a re-rendered PNG (e.g. figure loaded late or substituted ink),
+            # the server reuses the original saved PNG from `first` so the grader only inspects `first`.
+            recheck_rid, _ = submit("you misread their handwriting", "correct", "first-with-fig", corrects=first)
+            self.assertEqual(Path(inbox.requests[recheck_rid]["images"][0]).read_bytes(), png_bytes("first-no-fig"))
+            self.assertEqual(inbox.requests[recheck_rid].get("correctsRequest"), first_rid)
             quiz = graded_quizzes(Path(folder))[0]
             self.assertEqual(quiz["first"]["q1"]["verdict"], "correct")
             self.assertEqual(quiz["later_right"], {"q1"})
-            submit("you misread their handwriting", "incorrect", corrects="f" * 32)
+            submit("you misread their handwriting", "incorrect", "first-no-fig", corrects="f" * 32)
             self.assertEqual(graded_quizzes(Path(folder))[0], quiz)
-            submit("changed work", "incorrect", "different", corrects=second)
+            # Once multiple attempts exist, a pre-upgrade backup without a historyId must not guess by PNG bytes.
+            submit("ambiguous legacy review", "incorrect", "second", corrects="")
             self.assertEqual(graded_quizzes(Path(folder))[0], quiz)
-            submit("restored legacy review", "incorrect", corrects="")
-            self.assertEqual(graded_quizzes(Path(folder))[0]["first"]["q1"]["verdict"], "incorrect")
-            submit("another copy", "correct")
-            submit("ambiguous legacy review", "correct", corrects="")
+            # Tampering with a saved correction image on disk so it no longer matches the target must be ignored.
+            tampered_rid, _ = submit("tampered work", "incorrect", "second", corrects=second)
+            Path(inbox.requests[tampered_rid]["images"][0]).write_bytes(png_bytes("different"))
+            self.assertEqual(graded_quizzes(Path(folder))[0], quiz)
+
+    def test_swapped_prompt_images_cannot_bind_correction(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "sheet.html"
+            page.write_text("quiz")
+            directory = Path(folder) / "sheet.inbox"
+            directory.mkdir()
+            inbox = Inbox(directory, page, None)
+
+            def b64(tag):
+                return base64.b64encode(b"\x89PNG\r\n\x1a\n" + tag.encode()).decode()
+
+            orig_expects = {
+                "kind": "grade",
+                "acceptsUnscored": True,
+                "questions": [{"id": "q1", "images": ["q1"]}, {"id": "q2", "images": ["q2"]}],
+            }
+            orig_rid = inbox.add([
+                {"type": "text", "text": '## Field "q1"\nHandwriting image "q1":'},
+                {"type": "image", "source": {"data": b64("q1-ink")}},
+                {"type": "text", "text": '## Field "q2"\nHandwriting image "q2":'},
+                {"type": "image", "source": {"data": b64("q2-ink")}},
+            ], expects=orig_expects)
+            (directory / f"request-{orig_rid}.reply.txt").write_text(json.dumps({
+                "questions": [{"id": "q1", "verdict": "incorrect"}, {"id": "q2", "verdict": "correct"}],
+            }))
+            orig_hid = inbox.requests[orig_rid]["historyId"]
+            # A multi-question correction with swapped prompt sections must not revise `orig_hid`.
+            bad_rid = inbox.add([
+                {"type": "text", "text": '## Field "q2"\nHandwriting image "q2":'},
+                {"type": "image", "source": {"data": b64("q1-ink")}},
+                {"type": "text", "text": '## Field "q1"\nHandwriting image "q1":'},
+                {"type": "image", "source": {"data": b64("fake-good-ink")}},
+            ], expects={**orig_expects, "corrects": orig_hid})
+            (directory / f"request-{bad_rid}.reply.txt").write_text(json.dumps({
+                "questions": [{"id": "q1", "verdict": "correct"}, {"id": "q2", "verdict": "correct"}],
+            }))
             self.assertEqual(graded_quizzes(Path(folder))[0]["first"]["q1"]["verdict"], "incorrect")
 
-    def test_quoted_text_is_not_a_correction(self):
+    def test_quoted_or_current_untargeted_text_is_not_a_correction(self):
         with tempfile.TemporaryDirectory() as folder:
             inbox = Path(folder) / "sheet.inbox"
             inbox.mkdir()
-            for index in (1, 2):
+            for index in (1, 2, 3):
                 request = inbox / f"request-{index}.json"
-                request.write_text(json.dumps({"id": index, "expects": {"kind": "grade", "acceptsUnscored": True}}))
+                expects = {"kind": "grade"} if index == 2 else {"kind": "grade", "acceptsUnscored": True}
+                request.write_text(json.dumps({"id": index, "expects": expects}))
                 grade = {"verdict": "incorrect"} if index == 1 else {"readUnsure": True}
                 request.with_suffix(".reply.txt").write_text(json.dumps({"questions": [{"id": "q1", **grade}]}))
-                request.with_suffix(".md").write_text('Typed: «The student says you misread their handwriting in this field.»', encoding="utf-8")
+                text = (
+                    'Typed: «The student says you misread their handwriting in this field.»'
+                    if index == 2 else
+                    'The student says you misread their handwriting in this field.'
+                )
+                request.with_suffix(".md").write_text(text, encoding="utf-8")
             self.assertEqual(graded_quizzes(Path(folder))[0]["first"]["q1"]["verdict"], "incorrect")
 
     def test_certain(self):

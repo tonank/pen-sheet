@@ -28,8 +28,15 @@ try {
     damaged.pens.q2.strokes = [stroke];
     await assert.rejects(page.evaluate(state => window.PenSheet.importState(state), damaged), /Invalid handwriting/);
   }
-  const badReview = { ...backup, graded: { grades: { q1: null }, marks: {} } };
-  await assert.rejects(page.evaluate(state => window.PenSheet.importState(state), badReview), /Invalid review/);
+  await assert.rejects(page.evaluate(() => window.PenSheet.importState([])), /Invalid pen-sheet backup/);
+  for (const graded of [
+    { grades: { q1: null }, marks: {} },
+    { grades: { q1: { readAs: { toString: null } } }, marks: {} },
+    { grades: { q1: { verdict: "correct", points: { valueOf: null } } }, marks: {} },
+    { grades: { q1: { readAs: "42", verdict: "correct" } }, marks: { q1: [{ kind: "tick", x: { valueOf: null }, y: 0, w: 10, h: 10 }] } },
+  ]) {
+    await assert.rejects(page.evaluate(state => window.PenSheet.importState(state), { ...backup, graded }), /Invalid review/);
+  }
   const current = await page.evaluate(async () => {
     window.finish(JSON.stringify({ questions: [{ id: "q1", verdict: "correct" }] }));
     await window.pending;
