@@ -611,27 +611,21 @@ class Inbox:
         return rid
 
     def bind_correction(self, page, expects, blocks, existing):
-        """For a single-question correction, reuse the original attempt's saved PNG image(s)."""
+        """For a single-question correction with an explicit historyId, reuse the original attempt's saved PNG image(s)."""
         if not expects or expects["kind"] != "grade" or "corrects" not in expects:
             return blocks, None, None
         questions = expects.get("questions") or []
-        if len(questions) != 1:
+        target = expects["corrects"]
+        if len(questions) != 1 or not target:
             return blocks, None, None
         qid = questions[0]["id"]
-        target = expects["corrects"]
         ordinary = [
             r for r in existing
             if r.get("page") == page
             and (r.get("expects") or {}).get("kind") == "grade"
             and "corrects" not in (r.get("expects") or {})
         ]
-        if target:
-            matches = [r for r in ordinary if r.get("historyId") == target]
-        else:
-            matches = [
-                r for r in ordinary
-                if any(q.get("id") == qid for q in (r.get("expects") or {}).get("questions") or [])
-            ]
+        matches = [r for r in ordinary if r.get("historyId") == target]
         if len(matches) != 1:
             return blocks, None, None
         orig = matches[0]
@@ -1507,9 +1501,13 @@ def asked_in(text):
     return asked
 
 
+# Matches fenceStudent(...) output («…» with "  ┆ " continuations) without crossing unquoted newlines.
+FENCED_QUOTE = re.compile(r"«(?:[^»\n]|\n  ┆ [^»\n]*)*»")
+
+
 def prompt_question_images(prompt_text):
     """Map each question id in a worksheet prompt to the 1-based image numbers shown under it, or None if unstructured."""
-    unquoted = re.sub(r"«[^»]*(?:»|\Z)", "", prompt_text)
+    unquoted = FENCED_QUOTE.sub("", prompt_text)
     sections = list(re.finditer(r'^(?:## Question \d+ \(id "([^"]+)", [\d.]+ points?\)|## Field "([^"]+)")', unquoted, re.M))
     if not sections:
         return None
@@ -1595,7 +1593,7 @@ def graded_quizzes(folder):
                 expects = req["expects"]
                 had_unscored_flag = expects.get("acceptsUnscored") is True
                 target = expects.get("corrects")
-                unquoted = re.sub(r"«[^»]*(?:»|\Z)", "", prompt_text)
+                unquoted = FENCED_QUOTE.sub("", prompt_text)
                 misread = target is not None or (
                     not had_unscored_flag and bool(re.search(r"^The student says you misread their handwriting\b", unquoted, re.M))
                 )
@@ -1636,8 +1634,9 @@ def graded_quizzes(folder):
                         only = next(iter(tries), None) if len(tries) == 1 else None
                         key = only if only is not None and ink is not None and tries[only][2] == ink else None
                     elif ink is not None:
+                        matches = [k for k, entry in tries.items() if entry[2] == ink]
                         last = next(reversed(tries), None)
-                        key = last if last in tries and tries[last][2] == ink else None
+                        key = matches[0] if len(matches) == 1 else (last if last in tries and tries[last][2] == ink else None)
                     else:
                         last = next(reversed(tries), None)
                         key = last if last in tries and tries[last][2] is None else None

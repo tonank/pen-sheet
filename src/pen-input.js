@@ -1137,12 +1137,15 @@ copyBtn.hidden = true;
 }
 async function handIn() {
 if (inputsLocked || handingIn) return graded; // pending or already graded: do not start another request
+const prepRun = run;
 handingIn = true;
 let items;
 try {
 await Promise.all(penInputs().map((p) => p.pad.whenReady?.()));
+if (run !== prepRun || inputsLocked) return null;
 items = fields();
 } catch {
+if (run !== prepRun || inputsLocked) return null;
 status(h("p", { role: "alert" }, word("exportFailed")));
 return null;
 } finally {
@@ -1671,7 +1674,9 @@ if (data.graded != null) {
 if (!record(data.graded)) throw new Error("Invalid review in backup");
 const { grades, marks = {}, summary = "", markdown = "", elapsedSeconds, attemptId, attemptAt } = data.graded;
 const gradeTextKeys = ["verdict", "badge", "readAs", "feedback", "comment", "nudge", "solution", "correctAnswer", "nextTime", "misconception", "historyId"];
-const validGrade = g => record(g) && optNum(g.points) && gradeTextKeys.every(k => optStr(g[k]));
+const validMet = met => met == null || (Array.isArray(met) && met.every(n => typeof n === "number" && Number.isInteger(n) && n >= 1));
+const validIdeas = ideas => ideas == null || (Array.isArray(ideas) && ideas.every(x => record(x) && optStr(x.idea)));
+const validGrade = g => record(g) && optNum(g.points) && gradeTextKeys.every(k => optStr(g[k])) && validMet(g.met) && validIdeas(g.ideas);
 const validMark = m => record(m) && [m.x, m.y, m.w, m.h].every(v => typeof v === "number" && Number.isFinite(v)) && optStr(m.kind) && optStr(m.note);
 if (!record(grades) || !Object.values(grades).every(validGrade) ||
 !record(marks) || !Object.values(marks).every(list => Array.isArray(list) && list.every(validMark)) ||

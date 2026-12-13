@@ -127,17 +127,21 @@ class LocalGrades(unittest.TestCase):
                 return rid, inbox.requests[rid]["historyId"]
 
             first_rid, first = submit("first answer", "incorrect", "first-no-fig")
-            # A pre-upgrade backup (corrects="") updates the sole attempt and reuses its original saved PNG.
-            sole_rid, _ = submit("sole legacy recheck", "partial", "first-with-fig", corrects="")
-            self.assertEqual(Path(inbox.requests[sole_rid]["images"][0]).read_bytes(), png_bytes("first-no-fig"))
-            self.assertEqual(inbox.requests[sole_rid].get("correctsRequest"), first_rid)
+            # An unlinked backup (corrects="") with different ink must keep its own image and leave history intact.
+            other_rid, _ = submit("unrelated backup recheck", "partial", "different-backup", corrects="")
+            self.assertEqual(Path(inbox.requests[other_rid]["images"][0]).read_bytes(), png_bytes("different-backup"))
+            self.assertIsNone(inbox.requests[other_rid].get("correctsRequest"))
+            self.assertEqual(graded_quizzes(Path(folder))[0]["first"]["q1"]["verdict"], "incorrect")
+            # An unlinked backup whose submitted image actually matches the sole attempt updates that attempt.
+            sole_rid, _ = submit("sole legacy recheck", "partial", "first-no-fig", corrects="")
+            self.assertIsNone(inbox.requests[sole_rid].get("correctsRequest"))
             self.assertEqual(graded_quizzes(Path(folder))[0]["first"]["q1"]["verdict"], "partial")
 
             second_rid, second = submit("second answer", "correct", "second")
             self.assertNotEqual(first, second)
             self.assertEqual(submit("first answer", "incorrect", "first-no-fig")[1], first)
-            # Even when the tablet sends a re-rendered PNG (e.g. figure loaded late or substituted ink),
-            # the server reuses the original saved PNG from `first` so the grader only inspects `first`.
+            # With an explicit historyId, even when the tablet sends a re-rendered PNG (e.g. figure loaded late
+            # or substituted ink), the server reuses the original saved PNG from `first`.
             recheck_rid, _ = submit("you misread their handwriting", "correct", "first-with-fig", corrects=first)
             self.assertEqual(Path(inbox.requests[recheck_rid]["images"][0]).read_bytes(), png_bytes("first-no-fig"))
             self.assertEqual(inbox.requests[recheck_rid].get("correctsRequest"), first_rid)
@@ -165,32 +169,92 @@ class LocalGrades(unittest.TestCase):
             def b64(tag):
                 return base64.b64encode(b"\x89PNG\r\n\x1a\n" + tag.encode()).decode()
 
-            orig_expects = {
+            two_q = {
                 "kind": "grade",
                 "acceptsUnscored": True,
                 "questions": [{"id": "q1", "images": ["q1"]}, {"id": "q2", "images": ["q2"]}],
             }
-            orig_rid = inbox.add([
-                {"type": "text", "text": '## Field "q1"\nHandwriting image "q1":'},
-                {"type": "image", "source": {"data": b64("q1-ink")}},
+            # 1) Misaligned original: expects says [q1, q2] while prompt swaps Image 1 under q2 and Image 2 under q1.
+            misaligned_rid = inbox.add([
                 {"type": "text", "text": '## Field "q2"\nHandwriting image "q2":'},
                 {"type": "image", "source": {"data": b64("q2-ink")}},
-            ], expects=orig_expects)
-            (directory / f"request-{orig_rid}.reply.txt").write_text(json.dumps({
+                {"type": "text", "text": '## Field "q1"\nHandwriting image "q1":'},
+                {"type": "image", "source": {"data": b64("q1-ink")}},
+            ], expects=two_q)
+            (directory / f"request-{misaligned_rid}.reply.txt").write_text(json.dumps({
                 "questions": [{"id": "q1", "verdict": "incorrect"}, {"id": "q2", "verdict": "correct"}],
             }))
-            orig_hid = inbox.requests[orig_rid]["historyId"]
-            # A multi-question correction with swapped prompt sections must not revise `orig_hid`.
-            bad_rid = inbox.add([
-                {"type": "text", "text": '## Field "q2"\nHandwriting image "q2":'},
-                {"type": "image", "source": {"data": b64("q1-ink")}},
+            misaligned_hid = inbox.requests[misaligned_rid]["historyId"]
+            single_q1 = {"kind": "grade", "acceptsUnscored": True, "questions": [{"id": "q1", "images": ["q1"]}]}
+            bad_single = inbox.add([
                 {"type": "text", "text": '## Field "q1"\nHandwriting image "q1":'},
-                {"type": "image", "source": {"data": b64("fake-good-ink")}},
-            ], expects={**orig_expects, "corrects": orig_hid})
-            (directory / f"request-{bad_rid}.reply.txt").write_text(json.dumps({
+                {"type": "image", "source": {"data": b64("q1-ink")}},
+            ], expects={**single_q1, "corrects": misaligned_hid})
+            (directory / f"request-{bad_single}.reply.txt").write_text(json.dumps({
+                "questions": [{"id": "q1", "verdict": "correct"}],
+            }))
+            self.assertIsNone(inbox.requests[bad_single].get("correctsRequest"))
+            self.assertEqual(graded_quizzes(Path(folder))[0]["first"]["q1"]["verdict"], "incorrect")
+
+            # 2) Aligned original with unmatched guillemets in field labels: must still align and bind.
+            aligned_rid = inbox.add([
+                {"type": "text", "text": '## Field "q1" (Write the opening quotation mark «)\nHandwriting image "q1":'},
+                {"type": "image", "source": {"data": b64("q1-aligned")}},
+                {"type": "text", "text": '## Field "q2" (Write the closing quotation mark »)\nHandwriting image "q2":'},
+                {"type": "image", "source": {"data": b64("q2-aligned")}},
+            ], expects=two_q)
+            (directory / f"request-{aligned_rid}.reply.txt").write_text(json.dumps({
+                "questions": [{"id": "q1", "verdict": "incorrect"}, {"id": "q2", "verdict": "correct"}],
+            }))
+            aligned_hid = inbox.requests[aligned_rid]["historyId"]
+            # Multi-question correction scope is still rejected even against an aligned original.
+            bad_multi = inbox.add([
+                {"type": "text", "text": '## Field "q1"\nHandwriting image "q1":'},
+                {"type": "image", "source": {"data": b64("q1-aligned")}},
+                {"type": "text", "text": '## Field "q2"\nHandwriting image "q2":'},
+                {"type": "image", "source": {"data": b64("q2-aligned")}},
+            ], expects={**two_q, "corrects": aligned_hid})
+            (directory / f"request-{bad_multi}.reply.txt").write_text(json.dumps({
                 "questions": [{"id": "q1", "verdict": "correct"}, {"id": "q2", "verdict": "correct"}],
             }))
-            self.assertEqual(graded_quizzes(Path(folder))[0]["first"]["q1"]["verdict"], "incorrect")
+            self.assertIsNone(inbox.requests[bad_multi].get("correctsRequest"))
+            self.assertEqual(graded_quizzes(Path(folder))[0]["later_right"], {"q2"})
+            # Single-question correction against the aligned original binds, reuses q1-aligned, and updates later_right.
+            good_single = inbox.add([
+                {"type": "text", "text": '## Field "q1" (Write the opening quotation mark «)\nHandwriting image "q1":'},
+                {"type": "image", "source": {"data": b64("q1-re-rendered")}},
+            ], expects={**single_q1, "corrects": aligned_hid})
+            (directory / f"request-{good_single}.reply.txt").write_text(json.dumps({
+                "questions": [{"id": "q1", "verdict": "correct"}],
+            }))
+            self.assertEqual(inbox.requests[good_single].get("correctsRequest"), aligned_rid)
+            self.assertEqual(Path(inbox.requests[good_single]["images"][0]).read_bytes(), b"\x89PNG\r\n\x1a\nq1-aligned")
+            self.assertEqual(graded_quizzes(Path(folder))[0]["later_right"], {"q1", "q2"})
+
+    def test_legacy_restored_first_review_still_updates_first_try(self):
+        with tempfile.TemporaryDirectory() as folder:
+            inbox = Path(folder) / "sheet.inbox"
+            inbox.mkdir()
+            for index, ink, verdict, misread in (
+                (1, b"\x89PNG\r\n\x1a\nfirst", "incorrect", False),
+                (2, b"\x89PNG\r\n\x1a\nsecond", "correct", False),
+                (3, b"\x89PNG\r\n\x1a\nfirst", "correct", True),
+            ):
+                img = inbox / f"request-{index}-image-1.png"
+                img.write_bytes(ink)
+                req = inbox / f"request-{index}.json"
+                req.write_text(json.dumps({
+                    "id": index,
+                    "created": 100 * index,
+                    "images": [str(img)],
+                    "expects": {"kind": "grade", "questions": [{"id": "q1", "images": ["q1"]}]},
+                }))
+                prompt = "The student says you misread their handwriting in this field.\n" if misread else ""
+                req.with_suffix(".md").write_text(f'{prompt}## Field "q1"\n[Image 1: {img.name}]')
+                req.with_suffix(".reply.txt").write_text(json.dumps({"questions": [{"id": "q1", "verdict": verdict}]}))
+            quiz = graded_quizzes(Path(folder))[0]
+            self.assertEqual(quiz["first"]["q1"]["verdict"], "correct")
+            self.assertEqual(quiz["later_right"], {"q1"})
 
     def test_quoted_or_current_untargeted_text_is_not_a_correction(self):
         with tempfile.TemporaryDirectory() as folder:

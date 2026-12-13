@@ -33,6 +33,7 @@ try {
     { grades: { q1: null }, marks: {} },
     { grades: { q1: { readAs: { toString: null } } }, marks: {} },
     { grades: { q1: { verdict: "correct", points: { valueOf: null } } }, marks: {} },
+    { grades: { q1: { readAs: "42", verdict: "correct", met: { 1: true } } }, marks: {} },
     { grades: { q1: { readAs: "42", verdict: "correct" } }, marks: { q1: [{ kind: "tick", x: { valueOf: null }, y: 0, w: 10, h: 10 }] } },
   ]) {
     await assert.rejects(page.evaluate(state => window.PenSheet.importState(state), { ...backup, graded }), /Invalid review/);
@@ -66,6 +67,23 @@ try {
     assert.deepEqual(restored.pens.q1.strokes, []);
     assert.deepEqual(restored.pens.q2.strokes, backup.pens.q2.strokes);
   }
+  const prepCancelled = await page.evaluate(async saved => {
+    let calls = 0;
+    window.PenSheet.configure({ grader: () => { calls++; return JSON.stringify({ questions: [{ id: "q2", verdict: "correct" }] }); } });
+    const pad = document.querySelector("[name=q2]").pad;
+    const origReady = pad.whenReady.bind(pad);
+    let release;
+    pad.whenReady = () => new Promise(resolve => { release = resolve; });
+    const pending = window.PenSheet.handIn();
+    window.PenSheet.importState(saved);
+    pad.whenReady = origReady;
+    release();
+    const res = await pending;
+    return { res, calls, graded: window.PenSheet.exportState().graded };
+  }, backup);
+  assert.equal(prepCancelled.res, null);
+  assert.equal(prepCancelled.calls, 0);
+  assert.equal(prepCancelled.graded, null);
   console.log("RESTORE_PENDING_OK");
 } finally {
   await browser.close();
