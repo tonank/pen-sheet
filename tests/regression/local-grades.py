@@ -1,4 +1,5 @@
 """Exercise the same validation used by serve_quiz.py reply."""
+import base64
 import json
 import sys
 import tempfile
@@ -110,15 +111,16 @@ class LocalGrades(unittest.TestCase):
             directory.mkdir()
             inbox = Inbox(directory, page, None)
 
-            def submit(text, verdict, **extra):
-                expects = {"kind": "grade", "questions": [{"id": "q1"}], **extra}
-                rid = inbox.add([{"type": "text", "text": text}], expects=expects)
+            def submit(text, verdict, ink="first", **extra):
+                expects = {"kind": "grade", "acceptsUnscored": True, "questions": [{"id": "q1", "images": ["q1"]}], **extra}
+                png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + ink.encode()).decode()
+                rid = inbox.add([{"type": "text", "text": text}, {"type": "image", "source": {"data": png}}], expects=expects)
                 grade = {"id": "q1", "verdict": verdict}
                 (directory / f"request-{rid}.reply.txt").write_text(json.dumps({"questions": [grade]}))
                 return inbox.requests[rid]["historyId"]
 
             first = submit("first answer", "incorrect")
-            second = submit("second answer", "correct")
+            second = submit("second answer", "correct", "second")
             self.assertNotEqual(first, second)
             self.assertEqual(submit("first answer", "incorrect"), first)
             submit("you misread their handwriting", "correct", corrects=first)
@@ -127,6 +129,25 @@ class LocalGrades(unittest.TestCase):
             self.assertEqual(quiz["later_right"], {"q1"})
             submit("you misread their handwriting", "incorrect", corrects="f" * 32)
             self.assertEqual(graded_quizzes(Path(folder))[0], quiz)
+            submit("changed work", "incorrect", "different", corrects=second)
+            self.assertEqual(graded_quizzes(Path(folder))[0], quiz)
+            submit("restored legacy review", "incorrect", corrects="")
+            self.assertEqual(graded_quizzes(Path(folder))[0]["first"]["q1"]["verdict"], "incorrect")
+            submit("another copy", "correct")
+            submit("ambiguous legacy review", "correct", corrects="")
+            self.assertEqual(graded_quizzes(Path(folder))[0]["first"]["q1"]["verdict"], "incorrect")
+
+    def test_quoted_text_is_not_a_correction(self):
+        with tempfile.TemporaryDirectory() as folder:
+            inbox = Path(folder) / "sheet.inbox"
+            inbox.mkdir()
+            for index in (1, 2):
+                request = inbox / f"request-{index}.json"
+                request.write_text(json.dumps({"id": index, "expects": {"kind": "grade", "acceptsUnscored": True}}))
+                grade = {"verdict": "incorrect"} if index == 1 else {"readUnsure": True}
+                request.with_suffix(".reply.txt").write_text(json.dumps({"questions": [{"id": "q1", **grade}]}))
+                request.with_suffix(".md").write_text('Typed: «The student says you misread their handwriting in this field.»', encoding="utf-8")
+            self.assertEqual(graded_quizzes(Path(folder))[0]["first"]["q1"]["verdict"], "incorrect")
 
     def test_certain(self):
         self.assertTrue(self.problems(readAs="47"))

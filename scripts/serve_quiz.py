@@ -1446,6 +1446,37 @@ def asked_in(text):
     return asked
 
 
+def question_inks(inbox, req):
+    """SHA-256 digests of each question's saved handwriting images, or {} if they don't line up."""
+    expects = req.get("expects") or {}
+    questions = expects.get("questions")
+    images = req.get("images")
+    if not isinstance(questions, list) or not isinstance(images, list) or not images:
+        return {}
+    if not all(isinstance(q, dict) and isinstance(q.get("id"), str) and isinstance(q.get("images") or [], list) for q in questions):
+        return {}
+    counts = [len(q.get("images") or []) for q in questions]
+    if len({q["id"] for q in questions}) != len(questions) or sum(counts) != len(images):
+        return {}
+    inks, pos = {}, 0
+    for q, count in zip(questions, counts):
+        if count:
+            digests = []
+            for path in images[pos : pos + count]:
+                if not isinstance(path, str):
+                    digests = None
+                    break
+                try:
+                    digests.append(hashlib.sha256((inbox / re.split(r"[\\/]", path)[-1]).read_bytes()).hexdigest())
+                except OSError:
+                    digests = None
+                    break
+            if digests:
+                inks[q["id"]] = tuple(digests)
+        pos += count
+    return inks
+
+
 def graded_quizzes(folder):
     """Each quiz in the folder with grading kept in its inbox, newest first:
     {name, at, first: {id: grade on its first try}, asked: {id: text}, later_right: {ids}}."""
@@ -1470,9 +1501,10 @@ def graded_quizzes(folder):
                 # "That's not what I wrote": the grading put right, not another try.
                 expects = req["expects"]
                 target = expects.get("corrects")
-                misread = target is not None or "you misread their handwriting" in prompt_text
+                unquoted = re.sub(r"«[^»]*(?:»|\Z)", "", prompt_text)
+                misread = target is not None or bool(re.search(r"^The student says you misread their handwriting\b", unquoted, re.M))
                 # A rolled-back server can strip the capability from a newer worksheet.
-                if "acceptsUnscored" not in expects and "omit its verdict, points and marks" in prompt_text:
+                if "acceptsUnscored" not in expects and "omit its verdict, points and marks" in unquoted:
                     expects = {**expects, "acceptsUnscored": True}
                 readings = []
                 for g in said["questions"]:
@@ -1485,7 +1517,7 @@ def graded_quizzes(folder):
                         readings.append((g["id"], g))
                 if readings:
                     grades.append((int(req.get("id", 0)), req.get("created") or 0, readings, asked, misread,
-                                   req.get("page"), req.get("historyId"), target))
+                                   req.get("page"), req.get("historyId"), target, question_inks(inbox, req)))
         # A new quiz built under the same name keeps the old one's requests: each is its own quiz.
         versions = {}
         for g in sorted(grades, key=lambda g: g[0]):
@@ -1493,22 +1525,33 @@ def graded_quizzes(folder):
         newest = max(versions, key=lambda v: versions[v][-1][0]) if versions else None
         for version, these in versions.items():
             attempts, asked = {}, {}
-            for rid, created, readings, said_asked, misread, _, history_id, target in these:
+            for rid, created, readings, said_asked, misread, _, history_id, target, inks in these:
                 asked = {**said_asked, **asked}
                 for qid, grade in readings:
                     # Keep an unassessed slot so repeated corrections always
                     # replace the same try, never the one before it.
                     tries = attempts.setdefault(qid, {})
+                    ink = inks.get(qid)
                     if misread:
-                        # Only old clients lack an explicit correction target.
-                        key = next(reversed(tries), None) if target is None else target
-                        if key in tries:
-                            tries[key] = (tries[key][0], grade)
+                        if target:
+                            key = target if target in tries and ink is not None and tries[target][2] == ink else None
+                        elif target == "":
+                            matches = [k for k, entry in tries.items() if ink is not None and entry[2] == ink]
+                            key = matches[0] if len(matches) == 1 else None
+                        elif ink is not None:
+                            matches = [k for k, entry in tries.items() if entry[2] == ink]
+                            last = next(reversed(tries), None)
+                            key = matches[0] if len(matches) == 1 else (last if last in tries and tries[last][2] == ink else None)
+                        else:
+                            last = next(reversed(tries), None)
+                            key = last if last in tries and tries[last][2] is None else None
+                        if key is not None:
+                            tries[key] = (tries[key][0], grade, tries[key][2])
                     else:
-                        tries[history_id or rid] = (created, grade)
+                        tries[history_id or rid] = (created, grade, ink)
             first, later_right, dates = {}, set(), []
             for qid, tries in attempts.items():
-                for created, grade in tries.values():
+                for created, grade, _ in tries.values():
                     if grade is None:
                         continue
                     if qid not in first:

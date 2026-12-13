@@ -5,6 +5,13 @@ import { serve } from "./serve.mjs";
 
 const server = await serve({ "/": HERE + "/sample.html", "/pen-sheet.js": process.argv[2] });
 const browser = await chromium.launch({ executablePath: CHROME });
+async function fieldRecheck(page, text) {
+  const field = page.locator('.pen-feedback[data-for="q1"]');
+  await field.locator(".pen-misread").click();
+  await field.locator(".pen-misread-form input").fill(text);
+  await field.locator("button[type=submit]").click();
+  await page.waitForSelector(".pen-misread-form", { state: "detached" });
+}
 try {
   const first = { at: "2025-01-01T00:00:00.000Z", earned: 0, possible: 1, pct: 0, correct: 0, total: 1 };
   for (const [mixed, prior] of [[false, []], [true, []], [false, [first]]]) {
@@ -34,10 +41,7 @@ try {
     assert.equal(await page.evaluate(() => window.review.summary), "");
     assert.doesNotMatch(await page.evaluate(() => window.PenSheet.studyNotes()), /Old summary|Old report/);
     const clarify = async () => {
-      const field = page.locator('.pen-feedback[data-for="q1"]');
-      await field.locator(".pen-misread").click();
-      await field.locator(".pen-misread-form input").fill("42");
-      await field.locator("button[type=submit]").click();
+      await fieldRecheck(page, "42");
       await page.waitForFunction(() => window.review.grades.q1.verdict === "correct");
     };
     await clarify();
@@ -54,6 +58,27 @@ try {
     await page.waitForSelector('.pen-feedback[data-for="q1"][data-verdict="correct"]');
     assert.deepEqual(await history(), after);
     assert.doesNotMatch(await page.locator("body").innerText(), /Old summary|Old report/);
+    if (!mixed && !prior.length) {
+      await page.evaluate(() => {
+        window.PenSheet.configure({ grader: () => JSON.stringify({
+          questions: [{ id: "q1", readAs: "[?]", readUnsure: true }],
+        }) });
+        window.PenSheet.importState(window.PenSheet.exportState());
+      });
+      await fieldRecheck(page, "uncertain");
+      assert.deepEqual(await history(), []);
+      const withdrawn = await page.evaluate(() => JSON.stringify(window.PenSheet.exportState()));
+      await page.reload();
+      await page.waitForSelector('.pen-feedback[data-for="q1"]');
+      await page.evaluate(saved => {
+        window.PenSheet.configure({ grader: () => JSON.stringify({
+          questions: [{ id: "q1", readAs: "42", verdict: "correct" }],
+        }) });
+        window.PenSheet.importState(saved);
+      }, withdrawn);
+      await fieldRecheck(page, "42");
+      assert.deepEqual(await history(), after);
+    }
     if (prior.length) {
       // The last legacy row might be this review or an earlier try with
       // identical totals. Neither appending nor replacing is safe.
@@ -109,11 +134,7 @@ try {
     await window.PenSheet.handIn();
     window.PenSheet.importState(first);
   });
-  const field = local.locator('.pen-feedback[data-for="q1"]');
-  await field.locator(".pen-misread").click();
-  await field.locator(".pen-misread-form input").fill("42");
-  await field.locator("button[type=submit]").click();
-  await local.waitForSelector(".pen-misread-form", { state: "detached" });
+  await fieldRecheck(local, "42");
   assert.equal(requests.length, 3);
   assert.equal(requests[2].corrects, "1".repeat(32));
   await local.close();

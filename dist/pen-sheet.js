@@ -6365,11 +6365,14 @@ if (!result.attemptId) result.attemptId = crypto.getRandomValues(new Uint32Array
 const index = attempts.findIndex((a) => a?.attemptId === result.attemptId);
 if (index >= 0) {
 if (score) attempts[index] = { ...attempts[index], ...score };
-else attempts.splice(index, 1);
+else {
+result.attemptAt = attempts[index].at;
+attempts.splice(index, 1);
+}
 return;
 }
 if (!score) return;
-attempts.push({ attemptId: result.attemptId, at: new Date().toISOString(), ...score });
+attempts.push({ attemptId: result.attemptId, at: typeof result.attemptAt === "string" && result.attemptAt ? result.attemptAt : new Date().toISOString(), ...score });
 if (attempts.length > 10) attempts = attempts.slice(-10);
 }
 function buildFollowUpDrillPrompt() {
@@ -6589,8 +6592,17 @@ return file.text();
 }
 function importState(input) {
 const data = typeof input === "string" ? JSON.parse(input) : input;
+const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
+if (!record(data)) throw new Error("Invalid pen-sheet backup file");
+if (data.graded != null) {
+if (!record(data.graded)) throw new Error("Invalid review in backup");
+const { grades, marks = {}, summary = "", markdown = "" } = data.graded;
+if (!record(grades) || !Object.values(grades).every(record) ||
+!record(marks) || !Object.values(marks).every(list => Array.isArray(list) && list.every(record)) ||
+typeof summary !== "string" || typeof markdown !== "string") throw new Error("Invalid review in backup");
+}
 // Validate ink before replacing any pad or invalidating an in-flight hand-in.
-for (const snap of [...Object.values(data?.pens ?? {}), data?.scratchpad]) {
+for (const snap of [...Object.values(data.pens ?? {}), data.scratchpad]) {
 if (snap?.strokes === undefined) continue;
 if (!Array.isArray(snap.strokes) || snap.strokes.some(s =>
 !Number.isFinite(s?.size) || s.size <= 0 ||
@@ -6602,7 +6614,6 @@ if (!Array.isArray(snap.strokes) || snap.strokes.some(s =>
 throw new Error("Invalid handwriting in backup");
 }
 }
-if (!data || typeof data !== "object") throw new Error("Invalid pen-sheet backup file");
 if (retryState) {
 clearRetryState();
 document.querySelectorAll("pen-submit .pen-send").forEach((b) => b.dataset.label && (b.textContent = b.dataset.label));
@@ -6648,7 +6659,7 @@ if (Number.isFinite(n) && n > 0) fieldTimes.set(k, n);
 }
 scratchpadData = data.scratchpad && typeof data.scratchpad === "object" ? data.scratchpad : null;
 studentName = typeof data.studentName === "string" ? data.studentName : "";
-attempts = Array.isArray(data.attempts) ? data.attempts.slice(-10) : [];
+attempts = Array.isArray(data.attempts) ? data.attempts.filter(record).slice(-10) : [];
 followUps = Array.isArray(data.followUps) ? data.followUps.filter((m) => m && typeof m.text === "string") : [];
 if (data.typed && typeof data.typed === "object") restoreControls(data.typed);
 if (data.variants && typeof data.variants === "object") {

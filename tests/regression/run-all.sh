@@ -17,10 +17,10 @@ out=$(timeout 60 node quick-ink.mjs "$D" 2>&1); check "ink: pen flicks, taps, ca
 out=$(timeout 60 node hand-in-step.mjs "$D" 2>&1); check "pane: going to hand-in leaves submission to the learner" "$out" "HAND_IN_STEP_OK"
 out=$(timeout 120 node ../learners/run.mjs 2>&1); check "learners: simulated profiles catch unclear questions and grading mistakes" "$out" "LEARNERS_OK"
 out=$(timeout 90 node learners.mjs 2>&1); check "learners: provider adapter isolates answers and rejects invalid verdicts" "$out" "LEARNER_ADAPTER_OK"
-out=$(timeout 90 node clarification.mjs "$D" 2>&1); check "handwriting: restored rechecks target the original local request and preserve legacy scores" "$out" "CLARIFICATION_OK"
+out=$(timeout 90 node clarification.mjs "$D" 2>&1); check "handwriting: rechecks preserve request identity, withdrawn dates and legacy scores" "$out" "CLARIFICATION_OK"
 if python3 --version >/dev/null 2>&1; then py=(python3); elif python --version >/dev/null 2>&1; then py=(python); else py=(uv run --no-project --offline python); fi
 if "${py[@]}" -B local-grades.py; then echo "PASS local agent: preserve corrected attempt identity and date and count only assessed tries"; else fail=1; fi
-out=$(timeout 60 node restore-pending.mjs "$D" 2>&1); check "restore: reject damaged ink and text before cancelling pending grading" "$out" "RESTORE_PENDING_OK"
+out=$(timeout 60 node restore-pending.mjs "$D" 2>&1); check "restore: reject damaged reviews and ink before cancelling pending grading" "$out" "RESTORE_PENDING_OK"
 out=$(node pane.mjs "$D" 2>&1)
 check "pane: PageDown advances" "$out" 'PageDown #2.*"title":"3 / 3"'
 check "pane: Back closes pane" "$out" 'Back gesture +\{"url":"/","pane":false'
