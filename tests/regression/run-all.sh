@@ -19,8 +19,8 @@ out=$(timeout 120 node ../learners/run.mjs 2>&1); check "learners: simulated pro
 out=$(timeout 90 node learners.mjs 2>&1); check "learners: provider adapter isolates answers and rejects invalid verdicts" "$out" "LEARNER_ADAPTER_OK"
 out=$(timeout 90 node clarification.mjs "$D" 2>&1); check "handwriting: rechecks update linked attempts without replacing or evicting legacy scores" "$out" "CLARIFICATION_OK"
 if python3 --version >/dev/null 2>&1; then py=(python3); elif python --version >/dev/null 2>&1; then py=(python); else py=(uv run --no-project --offline python); fi
-if "${py[@]}" -B local-grades.py; then echo "PASS local agent: require client support for omitted verdicts and count only assessed tries"; else fail=1; fi
-out=$(timeout 60 node restore-pending.mjs "$D" 2>&1); check "restore: only successful imports supersede pending grading" "$out" "RESTORE_PENDING_OK"
+if "${py[@]}" -B local-grades.py; then echo "PASS local agent: validate client support and retract uncertain grades before counting tries"; else fail=1; fi
+out=$(timeout 60 node restore-pending.mjs "$D" 2>&1); check "restore: reject damaged ink and invalid stroke widths before cancelling pending grading" "$out" "RESTORE_PENDING_OK"
 out=$(node pane.mjs "$D" 2>&1)
 check "pane: PageDown advances" "$out" 'PageDown #2.*"title":"3 / 3"'
 check "pane: Back closes pane" "$out" 'Back gesture +\{"url":"/","pane":false'

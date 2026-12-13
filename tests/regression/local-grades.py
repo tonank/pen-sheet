@@ -36,9 +36,11 @@ class LocalGrades(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             inbox = Path(folder) / "sheet.inbox"
             inbox.mkdir()
-            def submit(index, questions):
+            def submit(index, questions, correction=False):
                 request = inbox / f"request-{index}.json"
-                request.write_text(json.dumps({"id": index, "expects": {"kind": "grade"}}))
+                request.write_text(json.dumps({"id": index, "expects": {"kind": "grade", "acceptsUnscored": True}}))
+                if correction:
+                    request.with_suffix(".md").write_text("The student says you misread their handwriting in this field.")
                 request.with_suffix(".reply.txt").write_text(json.dumps({"questions": questions}))
                 return graded_quizzes(Path(folder))
 
@@ -49,6 +51,21 @@ class LocalGrades(unittest.TestCase):
             graded = submit(3, [{"id": "q1", "verdict": "correct"}, {"id": "q2", "verdict": "correct"}])[0]
             self.assertEqual(graded["first"]["q1"]["verdict"], "correct")
             self.assertEqual(graded["later_right"], {"q2"})
+            # Withdrawing q1's only score leaves q2's first and later tries intact.
+            withdrawn = submit(4, [pending], correction=True)[0]
+            self.assertEqual(list(withdrawn["first"]), ["q2"])
+            self.assertEqual(withdrawn["later_right"], {"q2"})
+            # A correction to q2's second try must preserve its first mistake.
+            retry = submit(5, [{"id": "q2", "readAs": "[?]"}], correction=True)[0]
+            self.assertEqual(retry["first"]["q2"]["verdict"], "incorrect")
+            self.assertEqual(retry["later_right"], set())
+            self.assertEqual(submit(6, [{"id": "q1", "verdict": "incorrect"}], correction=True)[0]["first"]["q1"]["verdict"], "incorrect")
+            self.assertEqual(submit(7, [pending], correction=True)[0]["first"], retry["first"])
+            self.assertEqual(submit(8, [pending], correction=True)[0]["first"], retry["first"])
+            self.assertEqual(submit(9, [{"id": "q1", "verdict": "correct"}])[0]["first"]["q1"]["verdict"], "correct")
+            submit(10, [{"id": "q3", "verdict": "incorrect"}])
+            retracted = submit(11, [{**pending, "id": "q3"}], correction=True)[0]
+            self.assertNotIn("q3", retracted["first"])
 
     def test_uncertain(self):
         self.assertEqual(self.problems(readAs="47", readUnsure=True), [])

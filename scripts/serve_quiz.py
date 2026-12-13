@@ -1460,29 +1460,47 @@ def graded_quizzes(folder):
             if isinstance(said, dict) and isinstance(said.get("questions"), list):
                 # "That's not what I wrote": the grading put right, not another try.
                 misread = prompt.exists() and "you misread their handwriting" in prompt.read_text(encoding="utf-8", errors="replace")
-                assessed = [g for g in said["questions"] if isinstance(g, dict) and g.get("verdict") in VERDICTS
-                            and not unscored_reading(req["expects"], g)]
-                if assessed:
-                    grades.append((int(req.get("id", 0)), req.get("created") or 0, assessed, asked, misread, req.get("page")))
+                readings = []
+                for g in said["questions"]:
+                    if not isinstance(g, dict) or not isinstance(g.get("id"), str):
+                        continue
+                    # Early unscored replies predate the client capability flag.
+                    if "verdict" not in g or unscored_reading(req["expects"], g):
+                        readings.append((g["id"], None))
+                    elif g["verdict"] in VERDICTS:
+                        readings.append((g["id"], g))
+                if readings:
+                    grades.append((int(req.get("id", 0)), req.get("created") or 0, readings, asked, misread, req.get("page")))
         # A new quiz built under the same name keeps the old one's requests: each is its own quiz.
         versions = {}
         for g in sorted(grades, key=lambda g: g[0]):
             versions.setdefault(g[5], []).append(g)
         newest = max(versions, key=lambda v: versions[v][-1][0]) if versions else None
         for version, these in versions.items():
-            first, asked, later_right = {}, {}, set()
-            for _, _, questions, said_asked, misread, _ in these:
+            attempts, asked = {}, {}
+            for _, created, readings, said_asked, misread, _ in these:
                 asked = {**said_asked, **asked}
-                for g in questions:
-                    if not isinstance(g, dict) or not isinstance(g.get("id"), str):
+                for qid, grade in readings:
+                    # Keep an unassessed slot so repeated corrections always
+                    # replace the same try, never the one before it.
+                    tries = attempts.setdefault(qid, [])
+                    if misread and tries:
+                        tries.pop()
+                    tries.append((created, grade))
+            first, later_right, dates = {}, set(), []
+            for qid, tries in attempts.items():
+                for created, grade in tries:
+                    if grade is None:
                         continue
-                    if g["id"] not in first or misread:
-                        first[g["id"]] = g
-                        later_right.discard(g["id"])
-                    elif g.get("verdict") == "correct":
-                        later_right.add(g["id"])
+                    if qid not in first:
+                        first[qid] = grade
+                        dates.append(created)
+                    elif grade["verdict"] == "correct":
+                        later_right.add(qid)
+            if not first:
+                continue
             name = inbox.name[: -len(".inbox")] + ("" if version == newest else " (an earlier quiz under this name)")
-            quizzes.append({"name": name, "at": these[0][1], "first": first, "asked": asked, "later_right": later_right})
+            quizzes.append({"name": name, "at": min(dates), "first": first, "asked": asked, "later_right": later_right})
     return sorted(quizzes, key=lambda q: q["at"], reverse=True)
 
 

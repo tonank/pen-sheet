@@ -20,6 +20,10 @@ try {
   const damaged = structuredClone(backup);
   damaged.pens.q2.strokes[0].points = [null];
   await assert.rejects(page.evaluate(state => window.PenSheet.importState(state), damaged));
+  for (const stroke of [{ size: -1, points: [[30, 40, 0.5]] }, { size: 2, points: [[30, 40, -1]] }]) {
+    damaged.pens.q2.strokes = [stroke];
+    await assert.rejects(page.evaluate(state => window.PenSheet.importState(state), damaged), /Invalid handwriting/);
+  }
   const current = await page.evaluate(async () => {
     window.finish(JSON.stringify({ questions: [{ id: "q1", verdict: "correct" }] }));
     await window.pending;

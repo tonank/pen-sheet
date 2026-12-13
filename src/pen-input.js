@@ -1650,8 +1650,10 @@ const data = typeof input === "string" ? JSON.parse(input) : input;
 for (const snap of [...Object.values(data?.pens ?? {}), data?.scratchpad]) {
 if (snap?.strokes === undefined) continue;
 if (!Array.isArray(snap.strokes) || snap.strokes.some(s =>
+!Number.isFinite(s?.size) || s.size <= 0 ||
 !Array.isArray(s?.points) || !s.points.length || s.points.some(pt =>
-!Array.isArray(pt) || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])))) {
+!Array.isArray(pt) || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1]) ||
+(pt.length > 2 && (!Number.isFinite(pt[2]) || pt[2] < 0))))) {
 throw new Error("Invalid handwriting in backup");
 }
 }
