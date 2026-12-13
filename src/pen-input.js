@@ -1656,8 +1656,7 @@ return file.text();
 function importState(input) {
 const data = typeof input === "string" ? JSON.parse(input) : input;
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
-if (!record(data)) throw new Error("Invalid pen-sheet backup file");
-if (data.graded != null) {
+if (data?.graded != null) {
 if (!record(data.graded)) throw new Error("Invalid review in backup");
 const { grades, marks = {}, summary = "", markdown = "" } = data.graded;
 if (!record(grades) || !Object.values(grades).every(record) ||
@@ -1665,7 +1664,7 @@ if (!record(grades) || !Object.values(grades).every(record) ||
 typeof summary !== "string" || typeof markdown !== "string") throw new Error("Invalid review in backup");
 }
 // Validate ink before replacing any pad or invalidating an in-flight hand-in.
-for (const snap of [...Object.values(data.pens ?? {}), data.scratchpad]) {
+for (const snap of [...Object.values(data?.pens ?? {}), data?.scratchpad]) {
 if (snap?.strokes === undefined) continue;
 if (!Array.isArray(snap.strokes) || snap.strokes.some(s =>
 !Number.isFinite(s?.size) || s.size <= 0 ||
@@ -1677,6 +1676,7 @@ if (!Array.isArray(snap.strokes) || snap.strokes.some(s =>
 throw new Error("Invalid handwriting in backup");
 }
 }
+if (!data || typeof data !== "object") throw new Error("Invalid pen-sheet backup file");
 if (retryState) {
 clearRetryState();
 document.querySelectorAll("pen-submit .pen-send").forEach((b) => b.dataset.label && (b.textContent = b.dataset.label));
