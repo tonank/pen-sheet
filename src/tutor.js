@@ -169,11 +169,12 @@ const controller = new AbortController();
 const timer = setTimeout(() => controller.abort(), ms);
 return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
 }
-async function askAgent({ name, base }, content, { reuse = false, stillWanted = () => true, expects } = {}) {
+async function askAgent({ name, base }, content, { reuse = false, stillWanted = () => true, expects, onHistoryId } = {}) {
 const res = await fetchWithin(AGENT_ASK_MS, `${base}ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content, reuse, expects }) });
 if (res.status === 410) newQuizIsHere();
 if (!res.ok) throw httpError(`${name} couldn't be reached (${res.status})`, res.status, true);
-const { id } = await res.json();
+const { id, historyId } = await res.json();
+if (typeof historyId === "string" && /^[a-f0-9]{32}$/.test(historyId)) onHistoryId?.(historyId);
 let failures = 0;
 try {
 while (stillWanted()) {
@@ -502,7 +503,7 @@ throw new Error(SAMPLE_ERRORS[err?.code] ?? err?.message ?? "Claude could not be
 }
 });
 }
-async function askClaude(content, { model = DEFAULT_MODEL, maxTokens = 3000, reuse, stillWanted, expects, submission } = {}) {
+async function askClaude(content, { model = DEFAULT_MODEL, maxTokens = 3000, reuse, stillWanted, expects, submission, onHistoryId } = {}) {
 if (typeof customConfig.grader === "function") {
 return coerceReply(await customConfig.grader({ content, submission: submission ?? null, expects: expects ?? null }));
 }
@@ -522,7 +523,7 @@ return batchImageRequest(content, limit, send);
 const endpoint = gradingEndpoint();
 if (endpoint) return askEndpoint(endpoint, content, { stillWanted, expects, submission });
 const agent = localAgent();
-if (agent) return askAgent(agent, content, { reuse, stillWanted, expects });
+if (agent) return askAgent(agent, content, { reuse, stillWanted, expects, onHistoryId });
 const sample = await viewerSample();
 if (sample) return askViewerClaude(sample, content);
 const limit = customConfig.maxImagesPerCall ?? (isArtifactHost() ? 4 : 0);

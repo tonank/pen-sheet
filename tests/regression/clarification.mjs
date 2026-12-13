@@ -84,6 +84,39 @@ try {
     }
     await page.close();
   }
+  // The local agent identifies the request even when it reused a reply.
+  const local = await browser.newPage();
+  await local.addInitScript(() => { window.hwqAgent = { name: "Test", base: location.origin + "/agent/" }; });
+  const requests = [];
+  await local.route("**/agent/**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/ask")) {
+      requests.push(route.request().postDataJSON().expects);
+      return route.fulfill({ json: { id: String(requests.length), historyId: String(requests.length).repeat(32) } });
+    }
+    if (url.pathname.includes("/reply/")) {
+      const questions = [{ id: "q1", readAs: "47", verdict: "incorrect" }, { id: "q2", verdict: "blank" }];
+      return route.fulfill({ json: { reply: JSON.stringify({ questions }) } });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await local.goto(server.base);
+  await local.locator('[name=q1] canvas').first().click({ position: { x: 65, y: 80 } });
+  await local.evaluate(async () => {
+    await window.PenSheet.handIn();
+    const first = JSON.stringify(window.PenSheet.exportState());
+    window.PenSheet.reopen();
+    await window.PenSheet.handIn();
+    window.PenSheet.importState(first);
+  });
+  const field = local.locator('.pen-feedback[data-for="q1"]');
+  await field.locator(".pen-misread").click();
+  await field.locator(".pen-misread-form input").fill("42");
+  await field.locator("button[type=submit]").click();
+  await local.waitForSelector(".pen-misread-form", { state: "detached" });
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].corrects, "1".repeat(32));
+  await local.close();
   console.log("CLARIFICATION_OK");
 } finally {
   await browser.close();

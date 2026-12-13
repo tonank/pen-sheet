@@ -74,6 +74,60 @@ class LocalGrades(unittest.TestCase):
         self.assertTrue(self.problems(readAs="4[?]", verdict="banana"))
         self.assertTrue(self.problems(readAs="4[?]", verdict=None))
 
+    def test_correction_keeps_original_date(self):
+        with tempfile.TemporaryDirectory() as folder:
+            inbox = Path(folder) / "sheet.inbox"
+            inbox.mkdir()
+            for index in (1, 2):
+                request = inbox / f"request-{index}.json"
+                request.write_text(json.dumps({"id": index, "created": 86400 * index, "expects": {"kind": "grade"}}))
+                if index == 2:
+                    request.with_suffix(".md").write_text("The student says you misread their handwriting.")
+                grade = {"id": "q1", "verdict": "correct" if index == 2 else "incorrect"}
+                request.with_suffix(".reply.txt").write_text(json.dumps({"questions": [grade]}))
+            quiz = graded_quizzes(Path(folder))[0]
+            self.assertEqual(quiz["at"], 86400)
+            self.assertEqual(quiz["first"]["q1"]["verdict"], "correct")
+
+    def test_history_after_server_rollback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            inbox = Path(folder) / "sheet.inbox"
+            inbox.mkdir()
+            request = inbox / "request-1.json"
+            request.write_text(json.dumps({"id": 1, "expects": {"kind": "grade"}}))
+            grade = {"id": "q1", "readUnsure": True, "verdict": "incorrect"}
+            request.with_suffix(".reply.txt").write_text(json.dumps({"questions": [grade]}))
+            # Old generated quizzes still count supplied verdicts.
+            self.assertEqual(graded_quizzes(Path(folder))[0]["first"]["q1"], grade)
+            request.with_suffix(".md").write_text("In JSON set readUnsure to true on that question and omit its verdict, points and marks.")
+            self.assertEqual(graded_quizzes(Path(folder)), [])
+
+    def test_restored_review_targets_original_request(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "sheet.html"
+            page.write_text("quiz")
+            directory = Path(folder) / "sheet.inbox"
+            directory.mkdir()
+            inbox = Inbox(directory, page, None)
+
+            def submit(text, verdict, **extra):
+                expects = {"kind": "grade", "questions": [{"id": "q1"}], **extra}
+                rid = inbox.add([{"type": "text", "text": text}], expects=expects)
+                grade = {"id": "q1", "verdict": verdict}
+                (directory / f"request-{rid}.reply.txt").write_text(json.dumps({"questions": [grade]}))
+                return inbox.requests[rid]["historyId"]
+
+            first = submit("first answer", "incorrect")
+            second = submit("second answer", "correct")
+            self.assertNotEqual(first, second)
+            self.assertEqual(submit("first answer", "incorrect"), first)
+            submit("you misread their handwriting", "correct", corrects=first)
+            quiz = graded_quizzes(Path(folder))[0]
+            self.assertEqual(quiz["first"]["q1"]["verdict"], "correct")
+            self.assertEqual(quiz["later_right"], {"q1"})
+            submit("you misread their handwriting", "incorrect", corrects="f" * 32)
+            self.assertEqual(graded_quizzes(Path(folder))[0], quiz)
+
     def test_certain(self):
         self.assertTrue(self.problems(readAs="47"))
         self.assertTrue(self.problems(readAs="4[?]", readUnsure=False))

@@ -3020,11 +3020,12 @@ const controller = new AbortController();
 const timer = setTimeout(() => controller.abort(), ms);
 return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
 }
-async function askAgent({ name, base }, content, { reuse = false, stillWanted = () => true, expects } = {}) {
+async function askAgent({ name, base }, content, { reuse = false, stillWanted = () => true, expects, onHistoryId } = {}) {
 const res = await fetchWithin(AGENT_ASK_MS, `${base}ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content, reuse, expects }) });
 if (res.status === 410) newQuizIsHere();
 if (!res.ok) throw httpError(`${name} couldn't be reached (${res.status})`, res.status, true);
-const { id } = await res.json();
+const { id, historyId } = await res.json();
+if (typeof historyId === "string" && /^[a-f0-9]{32}$/.test(historyId)) onHistoryId?.(historyId);
 let failures = 0;
 try {
 while (stillWanted()) {
@@ -3353,7 +3354,7 @@ throw new Error(SAMPLE_ERRORS[err?.code] ?? err?.message ?? "Claude could not be
 }
 });
 }
-async function askClaude(content, { model = DEFAULT_MODEL, maxTokens = 3000, reuse, stillWanted, expects, submission } = {}) {
+async function askClaude(content, { model = DEFAULT_MODEL, maxTokens = 3000, reuse, stillWanted, expects, submission, onHistoryId } = {}) {
 if (typeof customConfig.grader === "function") {
 return coerceReply(await customConfig.grader({ content, submission: submission ?? null, expects: expects ?? null }));
 }
@@ -3373,7 +3374,7 @@ return batchImageRequest(content, limit, send);
 const endpoint = gradingEndpoint();
 if (endpoint) return askEndpoint(endpoint, content, { stillWanted, expects, submission });
 const agent = localAgent();
-if (agent) return askAgent(agent, content, { reuse, stillWanted, expects });
+if (agent) return askAgent(agent, content, { reuse, stillWanted, expects, onHistoryId });
 const sample = await viewerSample();
 if (sample) return askViewerClaude(sample, content);
 const limit = customConfig.maxImagesPerCall ?? (isArtifactHost() ? 4 : 0);
@@ -5804,10 +5805,12 @@ const items = fields().filter((it) => it.q.id === name);
 const meta = { title: document.title, pageText: pageText(), lang: pageLang(), feedbackLang: feedbackLang(), dispute: said };
 const request = pageRequest({ ...meta, items });
 const submission = { ...meta, items: items.map(({ q, label, typed, inks }) => ({ id: q.id, label, typed, images: inks })) };
-const reply = await askClaude(request, { expects: expectsGrades(items), stillWanted: wanted, submission });
+const historyId = graded.grades[name]?.historyId;
+const reply = await askClaude(request, { expects: { ...expectsGrades(items), corrects: historyId || "" }, stillWanted: wanted, submission });
 if (!wanted()) return;
 const { grades } = normalizeGrades(parseReply(reply), items.map((it) => it.q));
 if (!grades[name]) throw new Error("No grade in the reply");
+if (historyId) grades[name].historyId = historyId;
 graded.grades[name] = grades[name];
 graded.marks = { ...graded.marks, [name]: items[0].inks.length ? marksToPaper(grades[name].marks, items[0].inks).get(name) ?? [] : [] };
 // A field-only reply cannot refresh the whole-sheet narrative.
@@ -6093,7 +6096,9 @@ try {
 const meta = { title: document.title, pageText: pageText(), lang: pageLang(), feedbackLang: feedbackLang() };
 const request = pageRequest({ ...meta, items: targetItems });
 const submission = { ...meta, items: targetItems.map(({ q, label, typed, inks }) => ({ id: q.id, label, typed, images: inks })) };
-const reply = await askClaude(request, { maxTokens: Math.min(12000, 2500 + 700 * targetItems.length), reuse: true, stillWanted: () => mine === run, expects: expectsGrades(targetItems), submission });
+let historyId;
+const reply = await askClaude(request, { maxTokens: Math.min(12000, 2500 + 700 * targetItems.length), reuse: true, stillWanted: () => mine === run, expects: expectsGrades(targetItems), submission,
+onHistoryId: id => { historyId = id; } });
 if (mine !== run) return null;
 let parsed;
 try {
@@ -6120,6 +6125,8 @@ const marks = {};
 for (const it of targetItems) {
 if (grades[it.q.id] && it.inks.length) marks[it.q.id] = marksToPaper(grades[it.q.id].marks, it.inks).get(it.q.id) ?? [];
 }
+// A retry can combine fields from different local grading requests.
+if (historyId) for (const grade of Object.values(grades)) grade.historyId = historyId;
 const mergedGrades = retry ? { ...retry.keptGrades, ...grades } : grades;
 const mergedMarks = retry ? { ...retry.keptMarks, ...marks } : marks;
 const keptElapsed = retry?.elapsedSeconds || elapsedSeconds;
@@ -6587,6 +6594,8 @@ for (const snap of [...Object.values(data?.pens ?? {}), data?.scratchpad]) {
 if (snap?.strokes === undefined) continue;
 if (!Array.isArray(snap.strokes) || snap.strokes.some(s =>
 !Number.isFinite(s?.size) || s.size <= 0 ||
+(s.color != null && typeof s.color !== "string") ||
+(typeof s.text === "string" && (![s.font, s.lh, s.w].every(n => Number.isFinite(n) && n > 0) || s.points?.length !== 2)) ||
 !Array.isArray(s?.points) || !s.points.length || s.points.some(pt =>
 !Array.isArray(pt) || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1]) ||
 (pt.length > 2 && (!Number.isFinite(pt[2]) || pt[2] < 0))))) {

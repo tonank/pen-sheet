@@ -868,10 +868,12 @@ const items = fields().filter((it) => it.q.id === name);
 const meta = { title: document.title, pageText: pageText(), lang: pageLang(), feedbackLang: feedbackLang(), dispute: said };
 const request = pageRequest({ ...meta, items });
 const submission = { ...meta, items: items.map(({ q, label, typed, inks }) => ({ id: q.id, label, typed, images: inks })) };
-const reply = await askClaude(request, { expects: expectsGrades(items), stillWanted: wanted, submission });
+const historyId = graded.grades[name]?.historyId;
+const reply = await askClaude(request, { expects: { ...expectsGrades(items), corrects: historyId || "" }, stillWanted: wanted, submission });
 if (!wanted()) return;
 const { grades } = normalizeGrades(parseReply(reply), items.map((it) => it.q));
 if (!grades[name]) throw new Error("No grade in the reply");
+if (historyId) grades[name].historyId = historyId;
 graded.grades[name] = grades[name];
 graded.marks = { ...graded.marks, [name]: items[0].inks.length ? marksToPaper(grades[name].marks, items[0].inks).get(name) ?? [] : [] };
 // A field-only reply cannot refresh the whole-sheet narrative.
@@ -1157,7 +1159,9 @@ try {
 const meta = { title: document.title, pageText: pageText(), lang: pageLang(), feedbackLang: feedbackLang() };
 const request = pageRequest({ ...meta, items: targetItems });
 const submission = { ...meta, items: targetItems.map(({ q, label, typed, inks }) => ({ id: q.id, label, typed, images: inks })) };
-const reply = await askClaude(request, { maxTokens: Math.min(12000, 2500 + 700 * targetItems.length), reuse: true, stillWanted: () => mine === run, expects: expectsGrades(targetItems), submission });
+let historyId;
+const reply = await askClaude(request, { maxTokens: Math.min(12000, 2500 + 700 * targetItems.length), reuse: true, stillWanted: () => mine === run, expects: expectsGrades(targetItems), submission,
+onHistoryId: id => { historyId = id; } });
 if (mine !== run) return null;
 let parsed;
 try {
@@ -1184,6 +1188,8 @@ const marks = {};
 for (const it of targetItems) {
 if (grades[it.q.id] && it.inks.length) marks[it.q.id] = marksToPaper(grades[it.q.id].marks, it.inks).get(it.q.id) ?? [];
 }
+// A retry can combine fields from different local grading requests.
+if (historyId) for (const grade of Object.values(grades)) grade.historyId = historyId;
 const mergedGrades = retry ? { ...retry.keptGrades, ...grades } : grades;
 const mergedMarks = retry ? { ...retry.keptMarks, ...marks } : marks;
 const keptElapsed = retry?.elapsedSeconds || elapsedSeconds;
@@ -1651,6 +1657,8 @@ for (const snap of [...Object.values(data?.pens ?? {}), data?.scratchpad]) {
 if (snap?.strokes === undefined) continue;
 if (!Array.isArray(snap.strokes) || snap.strokes.some(s =>
 !Number.isFinite(s?.size) || s.size <= 0 ||
+(s.color != null && typeof s.color !== "string") ||
+(typeof s.text === "string" && (![s.font, s.lh, s.w].every(n => Number.isFinite(n) && n > 0) || s.points?.length !== 2)) ||
 !Array.isArray(s?.points) || !s.points.length || s.points.some(pt =>
 !Array.isArray(pt) || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1]) ||
 (pt.length > 2 && (!Number.isFinite(pt[2]) || pt[2] < 0))))) {

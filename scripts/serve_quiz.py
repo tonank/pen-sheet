@@ -182,11 +182,15 @@ def clean_expects(expects):
         return None
     if not all(isinstance(q, dict) and plain([q.get("id")]) and plain(q.get("images") or []) for q in questions):
         return None
-    return {
+    result = {
         "kind": expects["kind"], "images": images,
         "acceptsUnscored": expects.get("acceptsUnscored") is True,
         "questions": [{"id": q["id"], "images": q.get("images") or []} for q in questions],
     }
+    if "corrects" in expects:
+        target = expects["corrects"]
+        result["corrects"] = target if isinstance(target, str) and re.fullmatch(r"[a-f0-9]{32}", target) else ""
+    return result
 
 
 def unscored_reading(expects, grade):
@@ -562,6 +566,8 @@ class Inbox:
         expects = clean_expects(expects)
         # Never reuse an omitted-verdict reply for a client that requires one.
         digest = fingerprint([content, "acceptsUnscored"] if expects and expects["acceptsUnscored"] else content)
+        if expects and "corrects" in expects:
+            digest = fingerprint([digest, expects["corrects"]])
         size = sum(len(b.encode("utf-8", "replace") if isinstance(b, str) else b) for b in blocks)
         # Four hand-ins of the same work at once are one request, and each is whole before it's seen.
         with self.adding:
@@ -588,6 +594,8 @@ class Inbox:
             write_whole(prompt, "\n\n".join(parts))
             now = time.time()
             req = {"id": rid, "hash": digest, "created": now, "prompt": str(prompt), "images": images, "expects": expects, "page": self.page_now()}
+            if expects and expects["kind"] == "grade":
+                req["historyId"] = secrets.token_hex(16)
             write_whole(self.folder / f"request-{rid}.json", json.dumps(req))
             self.stored += size
             with self.changed:
@@ -756,7 +764,7 @@ def make_handler(page_file, key, agent, inbox):
                     rid = inbox.add(content, asked.get("reuse") is True, asked.get("expects"))
                     inbox.publish()
                     say(f"REQUEST {rid}: run `wait` to see it")
-                    self.json(200, {"id": rid})
+                    self.json(200, {"id": rid, "historyId": inbox.requests[rid].get("historyId")})
                 elif path == "progress":
                     said = json.loads(self.body(1024))
                     answered, total = said.get("answered"), said.get("total")
@@ -1456,21 +1464,28 @@ def graded_quizzes(folder):
             except ValueError:
                 continue
             prompt = file.with_suffix(".md")
-            asked = asked_in(prompt.read_text(encoding="utf-8", errors="replace")) if prompt.exists() else {}
+            prompt_text = prompt.read_text(encoding="utf-8", errors="replace") if prompt.exists() else ""
+            asked = asked_in(prompt_text) if prompt_text else {}
             if isinstance(said, dict) and isinstance(said.get("questions"), list):
                 # "That's not what I wrote": the grading put right, not another try.
-                misread = prompt.exists() and "you misread their handwriting" in prompt.read_text(encoding="utf-8", errors="replace")
+                expects = req["expects"]
+                target = expects.get("corrects")
+                misread = target is not None or "you misread their handwriting" in prompt_text
+                # A rolled-back server can strip the capability from a newer worksheet.
+                if "acceptsUnscored" not in expects and "omit its verdict, points and marks" in prompt_text:
+                    expects = {**expects, "acceptsUnscored": True}
                 readings = []
                 for g in said["questions"]:
                     if not isinstance(g, dict) or not isinstance(g.get("id"), str):
                         continue
                     # Early unscored replies predate the client capability flag.
-                    if "verdict" not in g or unscored_reading(req["expects"], g):
+                    if "verdict" not in g or unscored_reading(expects, g):
                         readings.append((g["id"], None))
                     elif g["verdict"] in VERDICTS:
                         readings.append((g["id"], g))
                 if readings:
-                    grades.append((int(req.get("id", 0)), req.get("created") or 0, readings, asked, misread, req.get("page")))
+                    grades.append((int(req.get("id", 0)), req.get("created") or 0, readings, asked, misread,
+                                   req.get("page"), req.get("historyId"), target))
         # A new quiz built under the same name keeps the old one's requests: each is its own quiz.
         versions = {}
         for g in sorted(grades, key=lambda g: g[0]):
@@ -1478,18 +1493,22 @@ def graded_quizzes(folder):
         newest = max(versions, key=lambda v: versions[v][-1][0]) if versions else None
         for version, these in versions.items():
             attempts, asked = {}, {}
-            for _, created, readings, said_asked, misread, _ in these:
+            for rid, created, readings, said_asked, misread, _, history_id, target in these:
                 asked = {**said_asked, **asked}
                 for qid, grade in readings:
                     # Keep an unassessed slot so repeated corrections always
                     # replace the same try, never the one before it.
-                    tries = attempts.setdefault(qid, [])
-                    if misread and tries:
-                        tries.pop()
-                    tries.append((created, grade))
+                    tries = attempts.setdefault(qid, {})
+                    if misread:
+                        # Only old clients lack an explicit correction target.
+                        key = next(reversed(tries), None) if target is None else target
+                        if key in tries:
+                            tries[key] = (tries[key][0], grade)
+                    else:
+                        tries[history_id or rid] = (created, grade)
             first, later_right, dates = {}, set(), []
             for qid, tries in attempts.items():
-                for created, grade in tries:
+                for created, grade in tries.values():
                     if grade is None:
                         continue
                     if qid not in first:
