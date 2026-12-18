@@ -19,6 +19,7 @@ sliders: "M4 6h16M4 12h16M4 18h16M9 4v4M15 10v4M11 16v4",
 flag: "M5 21V4m0 0h11l-2 4.5 2 4.5H5",
 pin: "M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1Z",
 plus: "M12 5v14M5 12h14",
+keyboard: "M3 6h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Zm3 4h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10",
 };
 function svgIcon(name, size = 17) {
 const s = document.createElementNS(SVG_NS, "svg");
@@ -38,6 +39,7 @@ s.append(p);
 return s;
 }
 const WORDS = {
+typeBtn: "Type",
 typeTool: "Type with the keyboard",
 symbolTool: "Draw symbols: a doodle becomes text (while typing, draw one to insert it)",
 exportFailed: "Your handwriting could not be prepared for hand-in. Your work is still here: keep writing or try handing in again.",
@@ -48,6 +50,8 @@ blank: "– Not answered",
 read: "I read:",
 answer: "Answer:",
 again: "← Change my answers",
+againOne: "← Change my answer",
+editAllAnswers: "← Edit all answers",
 retry: "Try again",
 checking: "Checking your work…",
 empty: "Nothing to hand in yet.",
@@ -63,7 +67,7 @@ pin: "Pin task",
 unpin: "Unpin task",
 clear: "Clear pad",
 clearAsk: "Erase this whole answer?",
-booxPdf: "Download PDF",
+booxPdf: "Blank PDF",
 booxUpload: "Upload PDF / PNG",
 booxMaking: "Building worksheet PDF…",
 fingerDraws: "Finger draws",
@@ -89,7 +93,7 @@ graderSetup: "Grader setup",
 flag: "Flag for review",
 unflag: "Remove flag",
 questionsNav: "Question navigator",
-printReview: "Print / Save PDF",
+printReview: "Print page",
 reviewAll: "All",
 reviewNeedsWork: "Needs work",
 reviewFlagged: "Flagged",
@@ -97,6 +101,7 @@ writeHere: "Write here…",
 hintTitle: "Need a hint?",
 rubricLabel: "Checklist",
 retryMissed: "Retry missed",
+retryMissedOnly: "Retry missed only",
 notChecked: "Not checked: the AI's reply skipped this answer. Hand in again to have it checked.",
 prevFeedback: "Previous feedback — revise above",
 copyNotes: "Copy study notes",
@@ -121,7 +126,7 @@ studentNamePlaceholder: "Your name (optional)",
 prevQ: "← Previous",
 nextQ: "Next →",
 scratchpad: "Scratchpad",
-saveBackup: "Save work (PDF)",
+saveBackup: "Save answers (PDF)",
 workPdfNote: "Saved work. To check it, open this PDF in the quiz (⚙ → Open saved work), or attach it to a chat with Claude.",
 workPdfSaved: "Saved {file}. Send this one file: whoever checks it opens it in the quiz with ⚙ → Open saved work, or attaches it to a chat with Claude.",
 loadBackup: "Open saved work",
@@ -264,6 +269,7 @@ return group[0].value;
 }
 function restoreControls(typed = {}) {
 for (const [name, value] of Object.entries(typed)) {
+if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") continue;
 const picked = String(value).split(", ");
 for (const c of controls(name)) {
 if (c.type === "radio" || c.type === "checkbox") c.checked = picked.includes(c.value);
@@ -353,17 +359,18 @@ const ctx = canvas.getContext("2d");
 ctx.fillStyle = "#ffffff";
 ctx.fillRect(0, 0, canvas.width, canvas.height);
 ctx.setTransform(scale, 0, 0, scale, (pad - box[0]) * scale, (pad - box[1]) * scale);
-for (const s of strokes) drawStroke(ctx, s, 0, true);
+// Only the recognition copy gets high contrast. Keep pressure, spacing and original ink intact.
+for (const s of strokes) drawStroke(ctx, { ...s, color: "#000" }, 0, true);
 const url = canvas.toDataURL("image/png");
 return url.slice(url.indexOf(",") + 1);
 }
 const READ_INK =
-'Read this handwriting exactly as written. It is a short formula, symbol or note. Reply with only JSON: {"text": "<it in plain Unicode, using characters such as ∑ ∫ √ π ² ₁ → ≤ ≠ where they fit>", "latex": "<it in LaTeX>"}. Keep any mistakes. Do not solve, correct or explain anything.';
+'Read this handwriting exactly as written. Compare repeated shapes, dots, baselines, exponents and signs. Reply with only JSON: {"text": "<plain Unicode such as ∑ ∫ √ π ² ₁ → ≤ ≠>", "latex": "<it in LaTeX>", "readUnsure": false}. Keep mistakes. Do not solve or correct. If multiple readings are plausible, set readUnsure to true and use [?] for the unclear marks.';
 function parseInkReading(reply) {
 const raw = typeof reply === "string" ? reply : JSON.stringify(reply ?? "");
 try {
 const j = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? "");
-return { text: String(j.text ?? "").trim(), latex: String(j.latex ?? "").trim() };
+return { text: String(j.text ?? "").trim(), latex: String(j.latex ?? "").trim(), unsure: j.readUnsure === true };
 } catch {
 return { text: raw.trim().slice(0, 400), latex: "" };
 }
@@ -419,6 +426,7 @@ if (!inkBack()) return dismiss();
 try {
 const reply = await askClaude([{ type: "text", text: READ_INK }, { type: "image", source: { type: "base64", media_type: "image/png", data: inkImage(strokes, box) } }], { maxTokens: 600 });
 const read = parseInkReading(reply);
+if (read.unsure || read.text.includes("[?]")) throw new Error("unclear handwriting");
 if (!read.text) throw new Error("nothing read");
 if (!strokes.every((s) => pad.strokes.includes(s))) return dismiss();
 const font = Math.max(22, Math.min(90, height * 0.8));
@@ -648,6 +656,7 @@ return words.join(" ").replace(/\s+/g, " ").trim().slice(0, 8000);
 }
 let graded = null;
 let inputsLocked = false;
+let handingIn = false;
 let run = 0;
 function lock(locked) {
 inputsLocked = locked;
@@ -757,6 +766,7 @@ const summaryNode = graded.summary ? h("div", { class: "pen-summary-card" }, ric
 const entries = Object.values(graded.grades ?? {});
 const correctCount = entries.filter((g) => g.verdict === "correct").length;
 const needsWorkCount = entries.filter((g) => g.verdict === "partial" || g.verdict === "incorrect" || g.verdict === "blank" || g.unchecked).length;
+const keptCount = entries.length - needsWorkCount;
 const copyNotesBtn =
 typeof buildStudyNotesMarkdown === "function"
 ? h(
@@ -781,8 +791,17 @@ typeof downloadStudyNotes === "function"
 ? h("button", { type: "button", class: "pen-sheet-btn", onclick: downloadStudyNotes }, word("saveNotes"))
 : null;
 const retryMissedBtn =
-needsWorkCount > 0 && !graded?.fromUpload && tutorAvailable("auto") && typeof retryMissed === "function" // an upload is not on the page to resend
-? h("button", { type: "button", class: "pen-retry-missed", onclick: retryMissed }, `${word("retryMissed")} (${needsWorkCount})`)
+needsWorkCount > 0 && entries.length > 1 && !graded?.fromUpload && tutorAvailable("auto") && typeof retryMissed === "function" // an upload is not on the page to resend
+? h(
+"button",
+{
+type: "button",
+class: "pen-retry-missed",
+title: keptCount > 0 ? "Keep finished answers locked and revise only the missed ones" : "Revise all answers with previous feedback shown underneath",
+onclick: retryMissed,
+},
+keptCount > 0 ? `${word("retryMissedOnly")} (${needsWorkCount})` : `${word("retryMissed")} (${needsWorkCount})`,
+)
 : null;
 const practiceWeakBtn =
 (needsWorkCount > 0 || flagged.size > 0) && typeof buildFollowUpDrillPrompt === "function"
@@ -812,6 +831,19 @@ const exportGradedBtn =
 typeof downloadBackup === "function"
 ? h("button", { type: "button", class: "pen-sheet-btn pen-export-graded", onclick: downloadBackup, title: "Save the graded work as one PDF to send back; open it in the quiz to see the red-pen marks" }, "📤 Save graded work (PDF)")
 : null;
+const againBtn =
+retryMissedBtn && keptCount === 0
+? null
+: h(
+"button",
+{
+type: "button",
+class: "pen-again",
+title: retryMissedBtn ? "Unlock every answer on this worksheet to edit and re-submit" : undefined,
+onclick: reopen,
+},
+retryMissedBtn ? word("editAllAnswers") : entries.length === 1 ? word("againOne") : word("again"),
+);
 const actionsRow = h(
 "div",
 { class: "pen-review-hub" },
@@ -819,7 +851,7 @@ h(
 "div",
 { class: "pen-feedback-actions" },
 retryMissedBtn,
-h("button", { type: "button", class: "pen-again", onclick: reopen }, word("again")),
+againBtn,
 freshRetakeBtn,
 practiceWeakBtn,
 ),
@@ -867,16 +899,26 @@ status.hidden = false;
 status.setAttribute("role", "status");
 status.textContent = word("lookingAgain");
 try {
+await penInputs().find((p) => p.name === name)?.pad.whenReady?.();
+if (!wanted()) return;
 const items = fields().filter((it) => it.q.id === name);
 const meta = { title: document.title, pageText: pageText(), lang: pageLang(), feedbackLang: feedbackLang(), dispute: said };
 const request = pageRequest({ ...meta, items });
 const submission = { ...meta, items: items.map(({ q, label, typed, inks }) => ({ id: q.id, label, typed, images: inks })) };
-const reply = await askClaude(request, { expects: expectsGrades(items), stillWanted: wanted, submission });
+const historyId = graded.grades[name]?.historyId;
+const reply = await askClaude(request, { expects: { ...expectsGrades(items), corrects: historyId || "" }, stillWanted: wanted, submission });
 if (!wanted()) return;
 const { grades } = normalizeGrades(parseReply(reply), items.map((it) => it.q));
 if (!grades[name]) throw new Error("No grade in the reply");
+if (historyId) grades[name].historyId = historyId;
 graded.grades[name] = grades[name];
 graded.marks = { ...graded.marks, [name]: items[0].inks.length ? marksToPaper(grades[name].marks, items[0].inks).get(name) ?? [] : [] };
+// A field-only reply cannot refresh the whole-sheet narrative.
+graded.summary = "";
+delete graded.markdown;
+// An older review may already be counted, but there is no way to tell
+// which row belongs to it. Preserve its history and correct the review.
+if (graded.attemptId || !attempts.length) recordAttempt(graded);
 showFeedback();
 save();
 } catch (err) {
@@ -1127,13 +1169,20 @@ copyBtn.hidden = true;
 }
 }
 async function handIn() {
-if (inputsLocked) return graded; // pending or already graded: do not start another request
+if (inputsLocked || handingIn) return graded; // pending or already graded: do not start another request
+const prepRun = run;
+handingIn = true;
 let items;
 try {
+await Promise.all(penInputs().map((p) => p.pad.whenReady?.()));
+if (run !== prepRun || inputsLocked) return null;
 items = fields();
 } catch {
+if (run !== prepRun || inputsLocked) return null;
 status(h("p", { role: "alert" }, word("exportFailed")));
 return null;
+} finally {
+handingIn = false;
 }
 const retry = typeof activeRetryState === "function" ? activeRetryState() : null;
 const targetItems = retry ? items.filter((it) => retry.ids.has(it.q.id)) : items;
@@ -1154,7 +1203,9 @@ try {
 const meta = { title: document.title, pageText: pageText(), lang: pageLang(), feedbackLang: feedbackLang() };
 const request = pageRequest({ ...meta, items: targetItems });
 const submission = { ...meta, items: targetItems.map(({ q, label, typed, inks }) => ({ id: q.id, label, typed, images: inks })) };
-const reply = await askClaude(request, { maxTokens: Math.min(12000, 2500 + 700 * targetItems.length), reuse: true, stillWanted: () => mine === run, expects: expectsGrades(targetItems), submission });
+let historyId;
+const reply = await askClaude(request, { maxTokens: Math.min(12000, 2500 + 700 * targetItems.length), reuse: true, stillWanted: () => mine === run, expects: expectsGrades(targetItems), submission,
+onHistoryId: id => { historyId = id; } });
 if (mine !== run) return null;
 let parsed;
 try {
@@ -1167,7 +1218,7 @@ parsed = { markdown: rawText, questions: [], summary: "" };
 }
 const normalized = normalizeGrades(parsed, targetItems.map((it) => it.q));
 const { grades, summary } = normalized;
-const markdown = coachingOf(normalized, parsed, reply);
+const markdown = coachingOf(normalized, reply);
 if (Object.keys(grades).length || retry) {
 for (const it of targetItems) {
 if (Object.hasOwn(grades, it.q.id)) continue;
@@ -1181,6 +1232,8 @@ const marks = {};
 for (const it of targetItems) {
 if (grades[it.q.id] && it.inks.length) marks[it.q.id] = marksToPaper(grades[it.q.id].marks, it.inks).get(it.q.id) ?? [];
 }
+// A retry can combine fields from different local grading requests.
+if (historyId) for (const grade of Object.values(grades)) grade.historyId = historyId;
 const mergedGrades = retry ? { ...retry.keptGrades, ...grades } : grades;
 const mergedMarks = retry ? { ...retry.keptMarks, ...marks } : marks;
 const keptElapsed = retry?.elapsedSeconds || elapsedSeconds;
@@ -1206,8 +1259,8 @@ return null;
 const looksStructured = (raw) => /^```json\s*\{|^(```\s*)?\{\s*"|^(```(json)?\s*)?\{\s*\}\s*(```)?$/i.test(raw);
 // The coaching text of a reply: its Markdown, or the reply itself when it is prose with no grades.
 // A structured reply with no grades, Markdown or summary (an empty object too) was cut off.
-function coachingOf(normalized, parsed, reply) {
-const markdown = normalized.markdown || parsed?.markdown || "";
+function coachingOf(normalized, reply) {
+const markdown = normalized.markdown;
 if (markdown || normalized.summary || Object.keys(normalized.grades).length) return markdown;
 const raw = typeof reply === "string" ? reply.trim() : "";
 if (raw && !looksStructured(raw)) return raw;
@@ -1386,7 +1439,7 @@ status(h("p", { role: "alert" }, `Could not save ${filename} (${String(err?.mess
 return false;
 });
 }
-function recordAttempt(result) {
+function attemptScore(result) {
 const entries = Object.entries(result?.grades ?? {});
 if (!entries.length) return;
 const list = fieldSummaries();
@@ -1400,16 +1453,33 @@ earned += Number(g.points) || 0;
 possible += maxPts;
 }
 }
+if (!possible && entries.some(([, g]) => g.readUnsure)) return;
 const pct = possible > 0 ? Math.round((earned / possible) * 100) : 0;
-attempts.push({
-at: new Date().toISOString(),
+return {
 earned: Math.round(earned * 10) / 10,
 possible,
 pct,
 correct,
 total: entries.length,
 ...(result?.elapsedSeconds > 0 ? { elapsedSeconds: result.elapsedSeconds } : {}),
-});
+};
+}
+function recordAttempt(result) {
+const score = attemptScore(result);
+// Identify a new attempt even if every answer is uncertain. Its first
+// scorable clarification can then add a row alongside earlier attempts.
+if (!result.attemptId) result.attemptId = crypto.getRandomValues(new Uint32Array(4)).join("-");
+const index = attempts.findIndex((a) => a?.attemptId === result.attemptId);
+if (index >= 0) {
+if (score) attempts[index] = { ...attempts[index], ...score };
+else {
+result.attemptAt = attempts[index].at;
+attempts.splice(index, 1);
+}
+return;
+}
+if (!score) return;
+attempts.push({ attemptId: result.attemptId, at: typeof result.attemptAt === "string" && result.attemptAt ? result.attemptAt : new Date().toISOString(), ...score });
 if (attempts.length > 10) attempts = attempts.slice(-10);
 }
 function buildFollowUpDrillPrompt() {
@@ -1555,7 +1625,7 @@ graded,
 };
 }
 // Each question as the PDF draws it: prompt, figure, and the handwriting where it sits on the paper.
-function pdfFields({ withGrades = false } = {}) {
+function pdfFields({ withGrades = false, withInk = true } = {}) {
 return penInputs().map((el, i) => {
 const nodes = taskNodesFor(el);
 const headingEl = nodes.find((n) => /^H[1-6]$/.test(n.tagName));
@@ -1564,7 +1634,7 @@ const promptText = nodes
 .map((n) => n.textContent?.trim())
 .filter(Boolean)
 .join("\n");
-const ink = el.pad?.isEmpty ? null : el.pad.toPNG();
+const ink = withInk && !el.pad?.isEmpty ? el.pad.toPNG() : null;
 const grade = withGrades ? graded?.grades?.[el.name] : null;
 return {
 name: el.name || `q${i + 1}`,
@@ -1629,6 +1699,37 @@ return file.text();
 }
 function importState(input) {
 const data = typeof input === "string" ? JSON.parse(input) : input;
+const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const optStr = value => value == null || typeof value === "string";
+const optNum = value => value == null || (typeof value === "number" && Number.isFinite(value));
+if (!record(data)) throw new Error("Invalid pen-sheet backup file");
+if (data.graded != null) {
+if (!record(data.graded)) throw new Error("Invalid review in backup");
+const { grades, marks = {}, summary = "", markdown = "", elapsedSeconds, attemptId, attemptAt } = data.graded;
+const gradeTextKeys = ["verdict", "badge", "readAs", "feedback", "comment", "nudge", "solution", "correctAnswer", "nextTime", "misconception", "historyId"];
+const validMet = met => met == null || (Array.isArray(met) && met.every(n => typeof n === "number" && Number.isInteger(n) && n >= 1));
+const validIdeas = ideas => ideas == null || (Array.isArray(ideas) && ideas.every(x => record(x) && optStr(x.idea)));
+const validGrade = g => record(g) && optNum(g.points) && gradeTextKeys.every(k => optStr(g[k])) && validMet(g.met) && validIdeas(g.ideas);
+const validMark = m => record(m) && [m.x, m.y, m.w, m.h].every(v => typeof v === "number" && Number.isFinite(v)) && optStr(m.kind) && optStr(m.note);
+if (!record(grades) || !Object.values(grades).every(validGrade) ||
+!record(marks) || !Object.values(marks).every(list => Array.isArray(list) && list.every(validMark)) ||
+typeof summary !== "string" || typeof markdown !== "string" || !optNum(elapsedSeconds) || !optStr(attemptId) || !optStr(attemptAt)) {
+throw new Error("Invalid review in backup");
+}
+}
+// Validate ink before replacing any pad or invalidating an in-flight hand-in.
+for (const snap of [...Object.values(data.pens ?? {}), data.scratchpad]) {
+if (snap?.strokes === undefined) continue;
+if (!Array.isArray(snap.strokes) || snap.strokes.some(s =>
+!Number.isFinite(s?.size) || s.size <= 0 ||
+(s.color != null && typeof s.color !== "string") ||
+(typeof s.text === "string" && (![s.font, s.lh, s.w].every(n => Number.isFinite(n) && n > 0) || s.points?.length !== 2)) ||
+!Array.isArray(s?.points) || !s.points.length || s.points.some(pt =>
+!Array.isArray(pt) || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1]) ||
+(pt.length > 2 && (!Number.isFinite(pt[2]) || pt[2] < 0))))) {
+throw new Error("Invalid handwriting in backup");
+}
+}
 if (!data || typeof data !== "object") throw new Error("Invalid pen-sheet backup file");
 // Editioned worksheets opt in. PDF and legacy JSON exports include every
 // pad, even empty ones, whereas a partial review can omit grades.
@@ -1640,11 +1741,11 @@ if (!count || pads.some((p) => !Object.hasOwn(data.pens, p.name))) throw new Err
 }
 if (retryState) {
 clearRetryState();
-run++; // a hand-in still on its way belongs to the work being replaced
 document.querySelectorAll("pen-submit .pen-send").forEach((b) => b.dataset.label && (b.textContent = b.dataset.label));
 }
+run++; // Pending grades belong to the work being replaced, including ordinary hand-ins.
 flagged.clear();
-if (Array.isArray(data.flagged)) data.flagged.forEach((id) => flagged.add(String(id)));
+if (Array.isArray(data.flagged)) data.flagged.forEach((id) => typeof id === "string" && flagged.add(id));
 confidences.clear();
 if (data.confidence && typeof data.confidence === "object") {
 for (const [k, v] of Object.entries(data.confidence)) {
@@ -1667,7 +1768,7 @@ selfRubrics.clear();
 if (data.selfRubrics && typeof data.selfRubrics === "object") {
 for (const [k, arr] of Object.entries(data.selfRubrics)) {
 if (Array.isArray(arr)) {
-const nums = arr.map(Number).filter((n) => Number.isInteger(n) && n >= 1);
+const nums = arr.filter((n) => typeof n === "number" && Number.isInteger(n) && n >= 1);
 if (nums.length) selfRubrics.set(k, new Set(nums));
 }
 }
@@ -1677,13 +1778,12 @@ activeFieldId = null;
 activeFieldSince = 0;
 if (data.fieldTimes && typeof data.fieldTimes === "object") {
 for (const [k, v] of Object.entries(data.fieldTimes)) {
-const n = Number(v);
-if (Number.isFinite(n) && n > 0) fieldTimes.set(k, n);
+if (typeof v === "number" && Number.isFinite(v) && v > 0) fieldTimes.set(k, v);
 }
 }
 scratchpadData = data.scratchpad && typeof data.scratchpad === "object" ? data.scratchpad : null;
 studentName = typeof data.studentName === "string" ? data.studentName : "";
-attempts = Array.isArray(data.attempts) ? data.attempts.slice(-10) : [];
+attempts = Array.isArray(data.attempts) ? data.attempts.filter((a) => record(a) && typeof a.pct === "number" && Number.isFinite(a.pct)).slice(-10) : [];
 followUps = Array.isArray(data.followUps) ? data.followUps.filter((m) => m && typeof m.text === "string") : [];
 if (data.typed && typeof data.typed === "object") restoreControls(data.typed);
 if (data.variants && typeof data.variants === "object") {
@@ -2207,10 +2307,10 @@ return [
 `You are checking a student's answers to this worksheet${answered.length ? ` (${answered.length} of ${items.length} questions answered)` : ""}. The answers are in the attached image or PDF. Each answer box is tagged with its question id in square brackets, such as [${items[0]?.q.id ?? "q1"}].`,
 "## How to check",
 [
-"1. Read each handwritten answer and write down exactly what it says, mistakes included. Mark anything you can't read with [?]. Never fix an error while reading it.",
-`2. Judge each answer as correct, partly correct, incorrect or blank.${hasPoints ? " Award points out of each question's maximum; half points are fine." : ""} Where a question lists criteria, say which ones the work meets.`,
+"1. Read each handwritten answer and write down exactly what it says, mistakes included. Mark anything you can't read with [?]. Never fix an error while reading it. Compare repeated shapes and check signs, dots and exponents. If the grade depends on an unclear mark, ask for clarification and exclude that answer from the score.",
+`2. Judge each scorable answer as correct, partly correct, incorrect or blank.${hasPoints ? " Award points out of each question's maximum; half points are fine." : ""} Where a question lists criteria, say which ones the work meets.`,
 `3. ${style}`,
-`4. Finish with ${hasPoints ? `the total score out of ${total} and ` : ""}a short summary: what went well and the one thing to practise next.`,
+`4. Finish with ${hasPoints ? `the total score out of ${total} (subtract the maximum points of any unscored answers from this total) and ` : ""}a short summary: what went well and the one thing to practise next.`,
 ].join("\n"),
 langName ? `Write your feedback in ${langName}.` : "",
 prompt ? `## The author's instructions (follow them closely)\n${prompt}` : "",
@@ -2224,9 +2324,12 @@ pageText().slice(0, 8000),
 .filter(Boolean)
 .join("\n\n");
 }
-function checkerBrief() {
+function checkerBrief({ blank = false } = {}) {
 try {
-return buildAiHandoffPrompt(fields());
+const items = blank
+? fields().map(({ q, label }) => ({ q, label, inks: [] }))
+: fields();
+return buildAiHandoffPrompt(items);
 } catch {
 return "";
 }
@@ -2616,7 +2719,7 @@ groups.length > 1 ? chip("‹ Prev", "Previous question (Page Up or ←)", () =>
 groups.length > 1 && !isLast
 ? chip("Next ›", "Next question (Page Down or →)", () => goToTask(focusIndex + 1))
 : canFinish
-? h("button", { type: "button", class: "pen-task-chip pen-task-finish", title: "Leave full screen and hand in", onclick: finishFromTaskPane }, "✓ Finish & Hand in")
+? h("button", { type: "button", class: "pen-task-chip pen-task-finish", title: "Leave full screen to review and submit", onclick: finishFromTaskPane }, "Go to hand-in")
 : null,
 );
 const topbar = h(
@@ -2663,7 +2766,7 @@ h("div", { class: "pen-task-dots" }, ...dots),
 !isLast
 ? h("button", { type: "button", class: "pen-sheet-btn", onclick: () => goToTask(focusIndex + 1) }, word("nextQ"))
 : canFinish
-? h("button", { type: "button", class: "pen-sheet-btn pen-task-finish", onclick: finishFromTaskPane }, "✓ Finish & Hand in")
+? h("button", { type: "button", class: "pen-sheet-btn pen-task-finish", onclick: finishFromTaskPane }, "Go to hand-in")
 : h("button", { type: "button", class: "pen-sheet-btn", disabled: true }, word("nextQ")),
 );
 const lastNode = groups[focusIndex].nodes.at(-1);
@@ -3849,7 +3952,8 @@ refreshTools();
 if (tools.tool === "type" && e.detail === 0) this.pad.typeBelow();
 },
 },
-"Aa",
+svgIcon("keyboard", 14),
+word("typeBtn"),
 );
 this.symbolBtn = h(
 "button",
@@ -4138,12 +4242,12 @@ return this.pad?.toPNG() ?? null;
 async function downloadBooxPdf() {
 const pens = penInputs();
 if (!pens.length) return null;
-status(h("p", { class: "pen-thinking" }, word("booxMaking")));
+tell(h("p", { class: "pen-thinking" }, word("booxMaking")));
 try {
-const blob = await exportWorksheetPdf({ title: document.title || "Stylus Worksheet", studentName, fields: pdfFields(), checker: checkerBrief() });
+const blob = await exportWorksheetPdf({ title: document.title || "Stylus Worksheet", studentName, fields: pdfFields({ withInk: false }), checker: checkerBrief({ blank: true }) });
 const slug = (document.title || "worksheet").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "worksheet";
 if (!(await saveFile(`${slug}-worksheet.pdf`, blob))) return blob;
-status(
+tell(
 h(
 "p",
 { class: "pen-sheet-msg" },
@@ -4153,7 +4257,7 @@ h(
 return blob;
 } catch (err) {
 console.warn("Worksheet PDF export failed:", err);
-status(h("p", { role: "alert" }, "Could not build the worksheet PDF here. Use Print / Save as PDF instead."));
+tell(h("p", { role: "alert" }, "Could not build the worksheet PDF here. Use Print / Save as PDF instead."));
 return null;
 }
 }
@@ -4248,7 +4352,7 @@ parsed = { markdown: rawText, questions: [], summary: "" };
 }
 const normalized = normalizeGrades(parsed, items.map((it) => it.q));
 const { grades, summary } = normalized;
-const markdown = coachingOf(normalized, parsed, reply);
+const markdown = coachingOf(normalized, reply);
 graded = { grades, summary, marks: {}, fromUpload: true, ...(markdown ? { markdown } : {}), ...(elapsedSeconds > 0 ? { elapsedSeconds } : {}) };
 recordAttempt(graded);
 showFeedback();
@@ -4338,8 +4442,8 @@ h("span", { class: "pen-readiness", hidden: true }),
 h(
 "div",
 { class: "pen-submit-utils" },
-h("button", { type: "button", class: "pen-boox-btn", title: "Save one complete PDF with all questions, your answers, and checker instructions", onclick: downloadBackup }, word("saveBackup")),
-h("button", { type: "button", class: "pen-boox-btn", title: "Download A4 worksheet PDF to write in your notes app", onclick: downloadBooxPdf }, word("booxPdf")),
+h("button", { type: "button", class: "pen-boox-btn", title: "Save one PDF with your answers, handwriting, grades, and restorable work", onclick: downloadBackup }, word("saveBackup")),
+h("button", { type: "button", class: "pen-boox-btn", title: "Download a blank A4 worksheet PDF to print or write in a notes app", onclick: downloadBooxPdf }, word("booxPdf")),
 h("button", { type: "button", class: "pen-boox-btn", title: "Upload your filled PDF or PNG pages for grading", onclick: () => fileInput.click() }, word("booxUpload")),
 h("button", { type: "button", class: "pen-boox-btn", title: "Export answer sheet PDF/PNG + coaching prompt for ChatGPT, Gemini, or Claude", onclick: exportForAI }, word("copyForAi")),
 fileInput,

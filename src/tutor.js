@@ -169,11 +169,12 @@ const controller = new AbortController();
 const timer = setTimeout(() => controller.abort(), ms);
 return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
 }
-async function askAgent({ name, base }, content, { reuse = false, stillWanted = () => true, expects } = {}) {
+async function askAgent({ name, base }, content, { reuse = false, stillWanted = () => true, expects, onHistoryId } = {}) {
 const res = await fetchWithin(AGENT_ASK_MS, `${base}ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content, reuse, expects }) });
 if (res.status === 410) newQuizIsHere();
 if (!res.ok) throw httpError(`${name} couldn't be reached (${res.status})`, res.status, true);
-const { id } = await res.json();
+const { id, historyId } = await res.json();
+if (typeof historyId === "string" && /^[a-f0-9]{32}$/.test(historyId)) onHistoryId?.(historyId);
 let failures = 0;
 try {
 while (stillWanted()) {
@@ -224,7 +225,7 @@ look(true); // the server counts the page as opened only now: an agent fetching 
 setInterval(() => look(), NEW_QUIZ_EVERY_MS);
 document.addEventListener("visibilitychange", () => look());
 }
-const expectsGrades = (items) => ({ kind: "grade", questions: items.map(({ q, inks = [] }) => ({ id: String(q.id), images: inks.map((ink) => ink.id) })) });
+const expectsGrades = (items) => ({ kind: "grade", acceptsUnscored: true, questions: items.map(({ q, inks = [] }) => ({ id: String(q.id), images: inks.map((ink) => ink.id) })) });
 function reportProgress(answered, total) {
 const agent = localAgent();
 if (!agent) return;
@@ -502,7 +503,7 @@ throw new Error(SAMPLE_ERRORS[err?.code] ?? err?.message ?? "Claude could not be
 }
 });
 }
-async function askClaude(content, { model = DEFAULT_MODEL, maxTokens = 3000, reuse, stillWanted, expects, submission } = {}) {
+async function askClaude(content, { model = DEFAULT_MODEL, maxTokens = 3000, reuse, stillWanted, expects, submission, onHistoryId } = {}) {
 if (typeof customConfig.grader === "function") {
 return coerceReply(await customConfig.grader({ content, submission: submission ?? null, expects: expects ?? null }));
 }
@@ -522,7 +523,7 @@ return batchImageRequest(content, limit, send);
 const endpoint = gradingEndpoint();
 if (endpoint) return askEndpoint(endpoint, content, { stillWanted, expects, submission });
 const agent = localAgent();
-if (agent) return askAgent(agent, content, { reuse, stillWanted, expects });
+if (agent) return askAgent(agent, content, { reuse, stillWanted, expects, onHistoryId });
 const sample = await viewerSample();
 if (sample) return askViewerClaude(sample, content);
 const limit = customConfig.maxImagesPerCall ?? (isArtifactHost() ? 4 : 0);
@@ -790,7 +791,7 @@ const ptsNote = hasPoints ? "\n- points: points earned for this field, up to its
 const metNote = hasRubric ? "\n- met: 1-based numbers of the rubric criteria the student's work clearly satisfies." : "";
 if (mode === "strict") {
 return `Reply with only a JSON object:
-{"questions": [{"id": "<the field's name>", "readAs": "...", "verdict": "correct" | "partial" | "incorrect" | "blank"${ptsField}${metField}, "comment": "...", "correctAnswer": "...", "nextTime": "..."${withMarks ? ', "marks": [...]' : ""}}]${dispute ? "" : ', "summary": "..."'}}
+{"questions": [{"id": "<the field's name>", "readAs": "...", "readUnsure": false, "verdict": "correct" | "partial" | "incorrect" | "blank"${ptsField}${metField}, "comment": "...", "correctAnswer": "...", "nextTime": "..."${withMarks ? ', "marks": [...]' : ""}}]${dispute ? "" : ', "summary": "..."'}}
 One entry per field. A field that only records a preference or a name is "correct" with no comment. "blank" is for nothing written, or nothing that's an answer yet (test strokes, a scribble): say what you need from them, without giving the answer away.
 - readAs: your transcription of the handwriting, exactly as written; [?] for anything you can't make out. A field with an image always has something written, even if it isn't an answer yet ("[a scribble]").${ptsNote}${metNote}
 - comment: one or two specific sentences about their work.
@@ -808,7 +809,7 @@ Structure your feedback however teaches best for this student's work:
 return `You are a thoughtful, world-class tutor — not a rigid grading script. Choose the pedagogical approach that helps this student learn most from their actual attempt (Socratic guiding questions, misconception diagnosis, step-by-step walkthrough, rubric breakdown, mastery label, score, or brief confirmation when solid).
 You may reply in EITHER:
 1. Flexible JSON (recommended when giving field-by-field feedback anchored under each answer box):
-{"questions": [{"id": "<field name>", "readAs": "...", "badge": "...", "verdict": "correct" | "partial" | "incorrect" | "blank"${ptsField}${metField}, "feedback": "...", "nudge": "...", "solution": "...", "nextTime": "..."${withMarks ? ', "marks": [...]' : ""}}]${dispute ? "" : ', "summary": "..."'}}
+{"questions": [{"id": "<field name>", "readAs": "...", "readUnsure": false, "badge": "...", "verdict": "correct" | "partial" | "incorrect" | "blank"${ptsField}${metField}, "feedback": "...", "nudge": "...", "solution": "...", "nextTime": "..."${withMarks ? ', "marks": [...]' : ""}}]${dispute ? "" : ', "summary": "..."'}}
 - readAs: verbatim transcription of what was handwritten (mistakes included, [?] for illegible marks; "" if nothing handwritten).
 - badge (optional): a short human label in your own words if helpful (e.g. "Solid proof", "Good setup — check base case", "8/10", "Thoughtful draft").
 - verdict (optional): "correct" | "partial" | "incorrect" | "blank" when a standard status fits; omit for open reflections or preference fields.${ptsNote}${metNote}
@@ -818,6 +819,10 @@ You may reply in EITHER:
 - nextTime (optional): one concrete habit or check to carry forward.
 ${dispute ? "" : "- summary: rich Markdown big-picture synthesis — what clicked, the core idea to sharpen, and one suggested next step.\n"}${withMarks ? `- ${MARKS_HELP}\n` : ""}2. OR plain rich Markdown directly (no JSON wrapper) if a holistic teacher letter fits this worksheet better.${extra}`;
 }
+const READ_HANDWRITING = [
+"Transcribe the handwriting before judging it. Compare repeated shapes in the same hand, check decimal points, minus signs, exponents and fraction bars, and distinguish crossed-out work from the final answer. Preserve mistakes. Never infer a character from the expected solution.",
+"Use [?] for unreadable marks. If different plausible readings change the grade, ask which was intended. In JSON set readUnsure to true on that question and omit its verdict, points and marks. Otherwise set readUnsure to false. Leave uncertain answers out of scores and summaries.",
+].join(" ");
 function pageRequest({ title, pageText, items, lang, feedbackLang, dispute = null, mode = gradingMode(), prompt = gradingPrompt() }) {
 const hasPoints = items.some(({ q }) => q?.showPoints || (Number(q?.points) > 1));
 const hasRubric = items.some(({ q }) => Array.isArray(q?.rubric) && q.rubric.length > 0);
@@ -829,7 +834,7 @@ type: "text",
 text: [
 `A student handed in their work on this page: "${title}".`,
 `What the page says:\n${quote(pageText)}`,
-"Read every handwritten image carefully first: transcribe what the student actually wrote (mistakes included, never silently correcting errors) before responding.",
+READ_HANDWRITING,
 ...(hasConfidence
 ? ["Where the student rated their confidence (guess / unsure / sure), be especially clear and kind about confident mistakes (the highest-value learning moments) and briefly confirm why right guesses worked."]
 : []),
@@ -891,7 +896,7 @@ text: [
 `A student completed this worksheet in a PDF or notes app and uploaded the filled pages: "${title}".`,
 `What the page asks:\n${quote(pageText)}`,
 `Fields on this page (each answer box in the PDF is tagged with [field id]):\n${fieldList}`,
-"Read the student's handwriting from the attached PDF/images carefully. Transcribe each answer verbatim (mistakes included, [?] for anything illegible) before responding.",
+READ_HANDWRITING,
 common(lang, feedbackLang),
 ].join("\n\n"),
 },
@@ -966,6 +971,15 @@ const grades = {};
 for (const q of questions) {
 const g = byId.get(String(q.id));
 if (!g) continue;
+const readAs = typeof g.readAs === "string" ? g.readAs.trim() : "";
+// Older graders only mark unreadable characters. An explicit false means
+// the ambiguity was incidental (for example a crossed-out calculation).
+if (g.readUnsure === true || (g.readUnsure !== false && readAs.includes("[?]"))) {
+const feedback = "Not checked. I couldn't read this confidently. Please clarify the unclear part or rewrite it.";
+grades[q.id] = { verdict: "", badge: "", points: 0, unchecked: true, readUnsure: true,
+readAs: readAs || "[?]", feedback, comment: feedback, marks: [], ideas: [] };
+continue;
+}
 const said = typeof g.verdict === "string" ? g.verdict.trim().toLowerCase() : "";
 const badge = typeof g.badge === "string" ? g.badge.trim().slice(0, 80) : "";
 const feedback = typeof g.feedback === "string" ? g.feedback.trim() : "";
@@ -986,8 +1000,8 @@ verdict,
 badge,
 points:
 verdict === "correct" ? q.points : verdict === "blank" || (verdict === "incorrect" && given >= q.points) ? 0 : Math.max(0, Math.min(q.points, given)),
-readAs: typeof g.readAs === "string" ? g.readAs.trim() : "",
-readUnsure: g.readUnsure === true && typeof g.readAs === "string" && Boolean(g.readAs.trim()),
+readAs,
+readUnsure: false,
 comment,
 feedback,
 nudge,
@@ -1006,6 +1020,9 @@ ideas:
 marks: Array.isArray(g.marks) ? g.marks.filter((m) => m && typeof m === "object") : [],
 };
 }
+// Even prose-only coaching may count an unreadable answer. Keep the
+// per-question feedback, since we cannot verify the whole-sheet total.
+if (Object.values(grades).some(g => g.readUnsure)) return { grades, summary: "", markdown: "" };
 const summary = typeof reply?.summary === "string" ? reply.summary.trim() : "";
 const markdown = typeof reply?.markdown === "string" ? reply.markdown.trim() : typeof reply?.report === "string" ? reply.report.trim() : "";
 return { grades, summary, markdown };

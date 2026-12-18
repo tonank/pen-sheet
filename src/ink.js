@@ -1340,6 +1340,10 @@ this.layout();
 toJSON() {
 return { height: this.height, strokes: this.strokes };
 }
+whenReady() {
+const img = (this.figure ?? this.band)?.img;
+return !img || (img.complete && img.naturalWidth) ? Promise.resolve() : img.decode?.().catch(() => {}) ?? Promise.resolve();
+}
 toPNG() {
 if (this.isEmpty) return null;
 let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;

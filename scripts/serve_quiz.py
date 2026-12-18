@@ -182,7 +182,25 @@ def clean_expects(expects):
         return None
     if not all(isinstance(q, dict) and plain([q.get("id")]) and plain(q.get("images") or []) for q in questions):
         return None
-    return {"kind": expects["kind"], "images": images, "questions": [{"id": q["id"], "images": q.get("images") or []} for q in questions]}
+    result = {
+        "kind": expects["kind"], "images": images,
+        "acceptsUnscored": expects.get("acceptsUnscored") is True,
+        "questions": [{"id": q["id"], "images": q.get("images") or []} for q in questions],
+    }
+    if "corrects" in expects:
+        target = expects["corrects"]
+        result["corrects"] = target if isinstance(target, str) and re.fullmatch(r"[a-f0-9]{32}", target) else ""
+    return result
+
+
+def unscored_reading(expects, grade):
+    # Older standalone quizzes count a missing verdict as incorrect.
+    reading = grade.get("readAs")
+    return expects.get("acceptsUnscored") is True and (
+        grade.get("readUnsure") is True or (
+            grade.get("readUnsure") is not False and isinstance(reading, str) and "[?]" in reading
+        )
+    )
 
 
 def reply_problems(expects, reply):
@@ -208,7 +226,7 @@ def reply_problems(expects, reply):
         qid = grade["id"]
         seen.add(qid)
         verdict = grade.get("verdict")
-        if verdict not in VERDICTS:
+        if verdict not in VERDICTS and not ("verdict" not in grade and unscored_reading(expects, grade)):
             problems.append(f'{qid}: "verdict" must be one of {", ".join(VERDICTS)} (the page would count anything else as wrong).')
         if "points" in grade and (isinstance(grade["points"], bool) or not isinstance(grade["points"], (int, float))):
             problems.append(f'{qid}: "points" must be a number.')
@@ -545,16 +563,24 @@ class Inbox:
                 blocks.append(png)
             else:
                 raise ValueError("unknown content block")
-        digest = fingerprint(content)
-        size = sum(len(b.encode("utf-8", "replace") if isinstance(b, str) else b) for b in blocks)
+        expects = clean_expects(expects)
+        # Never reuse an omitted-verdict reply for a client that requires one.
+        digest = fingerprint([content, "acceptsUnscored"] if expects and expects["acceptsUnscored"] else content)
+        if expects and "corrects" in expects:
+            digest = fingerprint([digest, expects["corrects"]])
         # Four hand-ins of the same work at once are one request, and each is whole before it's seen.
         with self.adding:
+            page = self.page_now()
             with self.changed:
                 # The same request again (a reload, then Hand in): one answer for both.
                 for req in self.requests.values():
                     if req["hash"] == digest and (req["reply"] is None or reuse):
                         req["polled"] = time.time()
                         return req["id"]
+                existing = list(self.requests.values())
+            blocks, corrects_request, corrects_question = self.bind_correction(page, expects, blocks, existing)
+            size = sum(len(b.encode("utf-8", "replace") if isinstance(b, str) else b) for b in blocks)
+            with self.changed:
                 if len(self.requests) >= MAX_REQUESTS or self.stored + size > MAX_BYTES:
                     raise OverflowError
                 rid = str(self.next_id)
@@ -571,13 +597,54 @@ class Inbox:
             prompt = self.folder / f"request-{rid}.md"
             write_whole(prompt, "\n\n".join(parts))
             now = time.time()
-            req = {"id": rid, "hash": digest, "created": now, "prompt": str(prompt), "images": images, "expects": clean_expects(expects), "page": self.page_now()}
+            req = {"id": rid, "hash": digest, "created": now, "prompt": str(prompt), "images": images, "expects": expects, "page": page}
+            if expects and expects["kind"] == "grade":
+                req["historyId"] = secrets.token_hex(16)
+            if corrects_request and corrects_question:
+                req["correctsRequest"] = corrects_request
+                req["correctsQuestion"] = corrects_question
             write_whole(self.folder / f"request-{rid}.json", json.dumps(req))
             self.stored += size
             with self.changed:
                 self.requests[rid] = {**req, "polled": now, "seen": 0, "reply": None}
                 self.changed.notify_all()
         return rid
+
+    def bind_correction(self, page, expects, blocks, existing):
+        """For a single-question correction with an explicit historyId, reuse the original attempt's saved PNG image(s)."""
+        if not expects or expects["kind"] != "grade" or "corrects" not in expects:
+            return blocks, None, None
+        questions = expects.get("questions") or []
+        target = expects["corrects"]
+        if len(questions) != 1 or not target:
+            return blocks, None, None
+        qid = questions[0]["id"]
+        ordinary = [
+            r for r in existing
+            if r.get("page") == page
+            and (r.get("expects") or {}).get("kind") == "grade"
+            and "corrects" not in (r.get("expects") or {})
+        ]
+        matches = [r for r in ordinary if r.get("historyId") == target]
+        if len(matches) != 1:
+            return blocks, None, None
+        orig = matches[0]
+        try:
+            orig_prompt = Path(orig["prompt"]).read_text(encoding="utf-8", errors="replace") if orig.get("prompt") else ""
+        except OSError:
+            orig_prompt = ""
+        orig_paths = question_images(self.folder, orig, orig_prompt).get(qid)
+        img_indices = [i for i, b in enumerate(blocks) if isinstance(b, bytes)]
+        if not orig_paths or len(orig_paths) != len(questions[0].get("images") or []) or len(img_indices) != len(orig_paths):
+            return blocks, None, None
+        try:
+            orig_bytes = [p.read_bytes() for p in orig_paths]
+        except OSError:
+            return blocks, None, None
+        bound = list(blocks)
+        for idx, data in zip(img_indices, orig_bytes):
+            bound[idx] = data
+        return bound, orig["id"], qid
 
     def agent_away(self, now):
         """Nobody is waiting for requests or working on one."""
@@ -610,7 +677,11 @@ class Inbox:
         last = list(self.requests)[-1:]
         for req in self.requests.values():
             if req["reply"] is None and (now - req["polled"] < QUIET_PAGE_AFTER or req["id"] in last):
-                return {**{k: req[k] for k in ("id", "prompt", "images", "polled")}, "older": req["page"] != self.page_now()}
+                return {
+                    **{k: req[k] for k in ("id", "prompt", "images", "polled")},
+                    "older": req["page"] != self.page_now(),
+                    **({k: req[k] for k in ("correctsRequest", "correctsQuestion") if req.get(k)}),
+                }
         return None
 
     def last_reply(self):
@@ -740,7 +811,7 @@ def make_handler(page_file, key, agent, inbox):
                     rid = inbox.add(content, asked.get("reuse") is True, asked.get("expects"))
                     inbox.publish()
                     say(f"REQUEST {rid}: run `wait` to see it")
-                    self.json(200, {"id": rid})
+                    self.json(200, {"id": rid, "historyId": inbox.requests[rid].get("historyId")})
                 elif path == "progress":
                     said = json.loads(self.body(1024))
                     answered, total = said.get("answered"), said.get("total")
@@ -1339,6 +1410,14 @@ def wait(args):
         print("The page was rebuilt after this was handed in, so the student answered an earlier version. Check your answer key still fits before you grade it.")
     if now - req["polled"] > QUIET_PAGE_AFTER:
         print(f"The tablet last asked about it {(now - req['polled']) / 60:.0f} min ago, so it's asleep or the page is closed. Answer anyway: an asleep page shows your answer when it wakes, and after a reload tapping Hand in brings a grading back at once.")
+    if req.get("correctsRequest") and req.get("correctsQuestion"):
+        orig_id = req["correctsRequest"]
+        orig_prompt = inbox_of(page) / f"request-{orig_id}.md"
+        print(
+            f'This is a handwriting re-check of earlier request {orig_id} ({orig_prompt}) for question "{req["correctsQuestion"]}". '
+            f'The handwriting image(s) below are the original saved image(s) from request {orig_id} (reused by the server). '
+            'Re-read that original image against the original question and judge only what it actually shows.'
+        )
     if req["images"]:
         print("The student's handwriting, as the [Image n] lines below refer to it (look at each one). Each is cropped to the writing, unless it's on a figure. In marks, \"image\" is the id from the line above [Image n] (Handwriting image \"…\"), not the file name, and x, y, w, h are fractions of the image as you see it:")
         for img in req["images"]:
@@ -1422,6 +1501,73 @@ def asked_in(text):
     return asked
 
 
+# Matches fenceStudent(...) output («…» with "  ┆ " continuations) without crossing unquoted newlines.
+FENCED_QUOTE = re.compile(r"«(?:[^»\n]|\n  ┆ [^»\n]*)*»")
+
+
+def prompt_question_images(prompt_text):
+    """Map each question id in a worksheet prompt to the 1-based image numbers shown under it, or None if unstructured."""
+    unquoted = FENCED_QUOTE.sub("", prompt_text)
+    sections = list(re.finditer(r'^(?:## Question \d+ \(id "([^"]+)", [\d.]+ points?\)|## Field "([^"]+)")', unquoted, re.M))
+    if not sections:
+        return None
+    mapping = {}
+    for idx, match in enumerate(sections):
+        qid = match.group(1) or match.group(2)
+        if qid in mapping:
+            return {}
+        start = match.end()
+        end = sections[idx + 1].start() if idx + 1 < len(sections) else len(unquoted)
+        nums = [int(m.group(1)) for m in re.finditer(r"\[Image (\d+): [^\]]+\]", unquoted[start:end])]
+        if nums:
+            mapping[qid] = nums
+    all_nums = [int(m.group(1)) for m in re.finditer(r"\[Image (\d+): [^\]]+\]", unquoted)]
+    placed = [n for nums in mapping.values() for n in nums]
+    return mapping if sorted(placed) == sorted(all_nums) else {}
+
+
+def question_images(inbox, req, prompt_text=""):
+    """Map each question id to its saved PNG paths in `inbox`, only when expects and prompt agree."""
+    expects = req.get("expects") or {}
+    questions = expects.get("questions")
+    images = req.get("images")
+    if not isinstance(questions, list) or not isinstance(images, list) or not images:
+        return {}
+    if not all(isinstance(q, dict) and isinstance(q.get("id"), str) and isinstance(q.get("images") or [], list) for q in questions):
+        return {}
+    counts = [len(q.get("images") or []) for q in questions]
+    if len({q["id"] for q in questions}) != len(questions) or sum(counts) != len(images):
+        return {}
+    by_prompt = prompt_question_images(prompt_text) if prompt_text else None
+    if by_prompt is None and len(questions) > 1:
+        return {}
+    expected_nums, paths, pos = {}, {}, 0
+    for q, count in zip(questions, counts):
+        if count:
+            expected_nums[q["id"]] = list(range(pos + 1, pos + count + 1))
+            q_paths = []
+            for p in images[pos : pos + count]:
+                if not isinstance(p, str):
+                    return {}
+                q_paths.append(inbox / re.split(r"[\\/]", p)[-1])
+            paths[q["id"]] = q_paths
+        pos += count
+    if by_prompt is not None and by_prompt != expected_nums:
+        return {}
+    return paths
+
+
+def question_inks(inbox, req, prompt_text=""):
+    """SHA-256 digests of each question's saved handwriting images, or {} if unreadable or misaligned."""
+    inks = {}
+    for qid, q_paths in question_images(inbox, req, prompt_text).items():
+        try:
+            inks[qid] = tuple(hashlib.sha256(p.read_bytes()).hexdigest() for p in q_paths)
+        except OSError:
+            return {}
+    return inks
+
+
 def graded_quizzes(folder):
     """Each quiz in the folder with grading kept in its inbox, newest first:
     {name, at, first: {id: grade on its first try}, asked: {id: text}, later_right: {ids}}."""
@@ -1440,30 +1586,82 @@ def graded_quizzes(folder):
             except ValueError:
                 continue
             prompt = file.with_suffix(".md")
-            asked = asked_in(prompt.read_text(encoding="utf-8", errors="replace")) if prompt.exists() else {}
+            prompt_text = prompt.read_text(encoding="utf-8", errors="replace") if prompt.exists() else ""
+            asked = asked_in(prompt_text) if prompt_text else {}
             if isinstance(said, dict) and isinstance(said.get("questions"), list):
                 # "That's not what I wrote": the grading put right, not another try.
-                misread = prompt.exists() and "you misread their handwriting" in prompt.read_text(encoding="utf-8", errors="replace")
-                grades.append((int(req.get("id", 0)), req.get("created") or 0, said["questions"], asked, misread, req.get("page")))
+                expects = req["expects"]
+                had_unscored_flag = expects.get("acceptsUnscored") is True
+                target = expects.get("corrects")
+                unquoted = FENCED_QUOTE.sub("", prompt_text)
+                misread = target is not None or (
+                    not had_unscored_flag and bool(re.search(r"^The student says you misread their handwriting\b", unquoted, re.M))
+                )
+                # A rolled-back server can strip the capability from a newer worksheet.
+                if "acceptsUnscored" not in expects and "omit its verdict, points and marks" in unquoted:
+                    expects = {**expects, "acceptsUnscored": True}
+                readings = []
+                for g in said["questions"]:
+                    if not isinstance(g, dict) or not isinstance(g.get("id"), str):
+                        continue
+                    # Early unscored replies predate the client capability flag.
+                    if "verdict" not in g or unscored_reading(expects, g):
+                        readings.append((g["id"], None))
+                    elif g["verdict"] in VERDICTS:
+                        readings.append((g["id"], g))
+                if readings:
+                    expected_ids = [q["id"] for q in (expects.get("questions") or []) if isinstance(q, dict) and isinstance(q.get("id"), str)]
+                    grades.append((int(req.get("id", 0)), req.get("created") or 0, readings, asked, misread,
+                                   req.get("page"), req.get("historyId"), target, question_inks(inbox, req, prompt_text), expected_ids))
         # A new quiz built under the same name keeps the old one's requests: each is its own quiz.
         versions = {}
         for g in sorted(grades, key=lambda g: g[0]):
             versions.setdefault(g[5], []).append(g)
         newest = max(versions, key=lambda v: versions[v][-1][0]) if versions else None
         for version, these in versions.items():
-            first, asked, later_right = {}, {}, set()
-            for _, _, questions, said_asked, misread, _ in these:
+            attempts, asked = {}, {}
+            for rid, created, readings, said_asked, misread, _, history_id, target, inks, expected_ids in these:
                 asked = {**said_asked, **asked}
-                for g in questions:
-                    if not isinstance(g, dict) or not isinstance(g.get("id"), str):
+                if misread:
+                    if len(readings) != 1 or (expected_ids and expected_ids != [readings[0][0]]):
                         continue
-                    if g["id"] not in first or misread:
-                        first[g["id"]] = g
-                        later_right.discard(g["id"])
-                    elif g.get("verdict") == "correct":
-                        later_right.add(g["id"])
+                    qid, grade = readings[0]
+                    tries = attempts.setdefault(qid, {})
+                    ink = inks.get(qid)
+                    if target:
+                        key = target if target in tries and ink is not None and tries[target][2] == ink else None
+                    elif target == "":
+                        only = next(iter(tries), None) if len(tries) == 1 else None
+                        key = only if only is not None and ink is not None and tries[only][2] == ink else None
+                    elif ink is not None:
+                        matches = [k for k, entry in tries.items() if entry[2] == ink]
+                        last = next(reversed(tries), None)
+                        key = matches[0] if len(matches) == 1 else (last if last in tries and tries[last][2] == ink else None)
+                    else:
+                        last = next(reversed(tries), None)
+                        key = last if last in tries and tries[last][2] is None else None
+                    if key is not None:
+                        tries[key] = (tries[key][0], grade, tries[key][2])
+                    continue
+                for qid, grade in readings:
+                    # Keep an unassessed slot so repeated corrections always
+                    # replace the same try, never the one before it.
+                    tries = attempts.setdefault(qid, {})
+                    tries[history_id or rid] = (created, grade, inks.get(qid))
+            first, later_right, dates = {}, set(), []
+            for qid, tries in attempts.items():
+                for created, grade, _ in tries.values():
+                    if grade is None:
+                        continue
+                    if qid not in first:
+                        first[qid] = grade
+                        dates.append(created)
+                    elif grade["verdict"] == "correct":
+                        later_right.add(qid)
+            if not first:
+                continue
             name = inbox.name[: -len(".inbox")] + ("" if version == newest else " (an earlier quiz under this name)")
-            quizzes.append({"name": name, "at": these[0][1], "first": first, "asked": asked, "later_right": later_right})
+            quizzes.append({"name": name, "at": min(dates), "first": first, "asked": asked, "later_right": later_right})
     return sorted(quizzes, key=lambda q: q["at"], reverse=True)
 
 

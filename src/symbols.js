@@ -10,6 +10,15 @@ const EVEN_OUT = 0.85;
 const GLYPH_FONTS = ['"Cambria Math", "STIX Two Math", "Noto Sans Math", "Apple Symbols", serif', '"Segoe UI Symbol", "Segoe UI", "Helvetica Neue", Roboto, "DejaVu Sans", sans-serif'];
 // Shapes people draw differently from the printed glyph: polylines in a 0..10 box, one array per stroke.
 const DRAWN = {
+  "÷": [[[0, 5], [10, 5]], [[4.5, 1], [5, 0.5], [5.5, 1], [5, 1.5], [4.5, 1]], [[4.5, 9], [5, 8.5], [5.5, 9], [5, 9.5], [4.5, 9]]],
+  "π": [[[0, 1], [10, 1]], [[3, 1], [2, 9]], [[7, 1], [7, 8], [9, 9]]],
+  "≤": [[[9, 0], [1, 4], [9, 7]], [[0, 10], [10, 10]]],
+  "≥": [[[1, 0], [9, 4], [1, 7]], [[0, 10], [10, 10]]],
+  "±": [[[5, 0], [5, 7]], [[0, 3], [10, 3]], [[0, 10], [10, 10]]],
+  "≠": [[[0, 3], [10, 3]], [[0, 7], [10, 7]], [[8, 0], [2, 10]]],
+  "∃": [[[0, 0], [9, 0], [9, 10], [0, 10]], [[1, 5], [9, 5]]],
+  "∀": [[[0, 0], [5, 10], [10, 0]], [[2, 4], [8, 4]]],
+  "∈": [[[9, 0], [4, 0], [1, 2], [0, 5], [1, 8], [4, 10], [9, 10]], [[0, 5], [9, 5]]],
   "★": [[[2, 10], [5, 0], [8, 10], [0, 3.6], [10, 3.6], [2, 10]]],
   "♥": [[[5, 10], [1, 5.5], [0, 3], [1, 1], [3, 0.3], [5, 2.5], [7, 0.3], [9, 1], [10, 3], [9, 5.5], [5, 10]]],
   "✓": [[[0, 6], [3, 10], [10, 0]]],
@@ -132,49 +141,94 @@ function buildTemplates() {
       const g = glyphCloud(ch, font);
       if (g) out.push({ ch, ...g });
     }
-    if (DRAWN[ch]) out.push({ ch, ...normalizeCloud(resample(DRAWN[ch], CLOUD_N)) });
-    for (const strokes of DRAWN_MORE[ch] ?? []) out.push({ ch, ...normalizeCloud(resample(strokes, CLOUD_N)) });
+    for (const strokes of [DRAWN[ch], ...(DRAWN_MORE[ch] ?? [])]) {
+      if (strokes) out.push({ ch, count: strokes.length, ...normalizeCloud(resample(strokes, CLOUD_N)) });
+    }
   }
   return out;
 }
-function cloudDistance(a, b, start) {
-  const n = a.length;
-  const matched = new Array(n).fill(false);
+// Each pair is visited from several starting points, in both directions.
+// Reuse the squared distances for all passes over this template.
+const distances = new Float64Array(CLOUD_N * CLOUD_N);
+function cloudDistance(start, cutoff, reverse) {
+  const n = CLOUD_N;
+  let matched = 0; // one bit per sample (32 samples)
   let sum = 0;
   let i = start;
   do {
     let min = Infinity, index = -1;
     for (let j = 0; j < n; j++) {
-      if (matched[j]) continue;
-      const d = (a[i][0] - b[j][0]) ** 2 + (a[i][1] - b[j][1]) ** 2;
+      if (matched & (1 << j)) continue;
+      const d = distances[reverse ? j * n + i : i * n + j];
       if (d < min) { min = d; index = j; }
     }
-    matched[index] = true;
+    matched |= 1 << index;
     const weight = 1 - ((i - start + n) % n) / n;
     sum += weight * Math.sqrt(min);
+    if (sum >= cutoff) return cutoff; // remaining distances are non-negative
     i = (i + 1) % n;
   } while (i !== start);
   return sum;
 }
 function greedyMatch(a, b) {
+  for (let i = 0; i < CLOUD_N; i++) {
+    for (let j = 0; j < CLOUD_N; j++) {
+      distances[i * CLOUD_N + j] = (a[i][0] - b[j][0]) ** 2 + (a[i][1] - b[j][1]) ** 2;
+    }
+  }
   const step = Math.floor(Math.pow(a.length, 0.5));
   let min = Infinity;
-  for (let i = 0; i < a.length; i += step) min = Math.min(min, cloudDistance(a, b, i), cloudDistance(b, a, i));
+  for (let i = 0; i < a.length; i += step) {
+    min = cloudDistance(i, min, false);
+    min = cloudDistance(i, min, true);
+  }
   return min;
+}
+// A tap has zero path length, so resampling can turn a division sign into
+// a plain bar. Look for two small marks straddling a roughly horizontal bar.
+function divisionDots(lines) {
+  if (lines.length !== 3) return false;
+  const [bar, first, second] = lines.map(line => {
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const [x, y] of line) {
+      left = Math.min(left, x); right = Math.max(right, x);
+      top = Math.min(top, y); bottom = Math.max(bottom, y);
+    }
+    return { x: (left + right) / 2, y: (top + bottom) / 2, w: right - left, h: bottom - top };
+  }).sort((a, b) => b.w - a.w);
+  if (!bar.w || bar.h > bar.w * 0.3 || (first.y - bar.y) * (second.y - bar.y) >= 0) return false;
+  return [first, second].every(dot => {
+    const gap = Math.abs(dot.y - bar.y);
+    return gap >= 0.12 * bar.w && gap <= bar.w && Math.abs(dot.x - bar.x) < 0.38 * bar.w &&
+      dot.w < 0.35 * bar.w && dot.h < gap;
+  });
 }
 // strokes: arrays of [x, y] in any units. Returns the best distinct symbols, best first.
 function recognizeSymbol(strokes, limit = 6) {
   symbolTemplates ??= buildTemplates();
   userTemplates ??= loadUserTemplates();
-  const { cloud, aspect } = normalizeCloud(resample(strokes.filter((s) => s.length), CLOUD_N));
+  const lines = strokes.filter(s => s.length);
+  const points = resample(lines, CLOUD_N);
+  const templates = [...symbolTemplates, ...userTemplates];
   const best = new Map();
-  for (const t of [...symbolTemplates, ...userTemplates]) {
-    // Shape alone can't tell — from |, so a template of a very different aspect costs extra.
-    const skew = Math.abs(Math.log(Math.max(0.05, aspect) / Math.max(0.05, t.aspect)));
-    // The person's own corrected drawings count a little more than the printed shapes.
-    const score = greedyMatch(cloud, t.cloud) * (1 + 0.25 * Math.min(skew, 2)) * (t.mine ? 0.85 : 1);
-    if (!best.has(t.ch) || score < best.get(t.ch)) best.set(t.ch, score);
+  function match({ cloud, aspect }, candidates, penalty) {
+    for (const t of candidates) {
+      // Shape alone can't tell — from |. Pen lifts help distinguish ∑ from ≤.
+      const skew = Math.abs(Math.log(Math.max(0.05, aspect) / Math.max(0.05, t.aspect)));
+      const weight = t.mine ? 0.85 : t.count && t.count !== lines.length ? 1.25 : 1;
+      const score = greedyMatch(cloud, t.cloud) * (1 + 0.25 * Math.min(skew, 2)) * weight * penalty;
+      if (!best.has(t.ch) || score < best.get(t.ch)) best.set(t.ch, score);
+    }
   }
+  match(normalizeCloud(points), templates, 1);
+  // Undo either direction of writing slant for likely matches. Prefer the
+  // original shape when close, especially for deliberately diagonal signs.
+  const shortlist = new Set([...best].sort((a, b) => a[1] - b[1]).slice(0, 18).map(([ch]) => ch));
+  const candidates = templates.filter(t => shortlist.has(t.ch) || t.count);
+  for (const lean of [-0.38, 0.38]) {
+    match(normalizeCloud(points.map(([x, y]) => [x + lean * (y - points[0][1]), y])), candidates, 1.12);
+  }
+  if (divisionDots(lines)) best.set("÷", 0);
   // Rarer symbols need a clearer match to outrank everyday ones (↑ before †).
   const ranked = [...best].map(([ch, score]) => [ch, score * (COMMON.has(ch) ? 1 : RARE_COST)]).sort((a, b) => a[1] - b[1]);
   // Look-alikes (∩ ⋂, ○ ●, Δ △ ▲) share the same doodle: the usual one leads, and the family takes two places at most.
