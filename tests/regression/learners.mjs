@@ -7,7 +7,7 @@ process.argv = [process.execPath, "run.mjs", "--live", "--provider", "openai", "
 const replies = [
   { question: "What is 12 plus 6?", key: 8765 }, // deliberately bad private key
   { answer: 18, unclear: "" },
-  { answer: 18, control: "Aa", unclear: "" },
+  { answer: 18, control: "Type", unclear: "" },
   { questions: [{ id: "q1", verdict: "correct", comment: "OK" }] },
   { ease: 4, friction: "", gradingConcern: "" },
 ];

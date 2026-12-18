@@ -15,6 +15,7 @@ out=$(node erase.mjs "$D" gpu 2>&1); check "erase: pixel-exact and fast" "$out" 
 ms=$(grep -o '"ms":[0-9.]*' <<<"$out" | cut -d: -f2); [ -n "$ms" ] && awk -v m="$ms" 'BEGIN{exit !(m<120)}' && echo "PASS erase: ${ms}ms < 120ms" || { echo "FAIL erase: ${ms}ms"; fail=1; }
 out=$(timeout 60 node quick-ink.mjs "$D" 2>&1); check "ink: pen flicks, taps, cancellation, batched erasing and task progress through undo/redo" "$out" "QUICK_INK_OK"
 out=$(timeout 60 node hand-in-step.mjs "$D" 2>&1); check "pane: going to hand-in leaves submission to the learner" "$out" "HAND_IN_STEP_OK"
+out=$(timeout 90 node learner-ux.mjs "$D" 2>&1); check "ux: typing cue, distinct retry/edit scopes and clear blank vs answers PDF" "$out" "LEARNER_UX_OK"
 out=$(timeout 120 node ../learners/run.mjs 2>&1); check "learners: simulated profiles catch unclear questions and grading mistakes" "$out" "LEARNERS_OK"
 out=$(timeout 90 node learners.mjs 2>&1); check "learners: provider adapter isolates answers and rejects invalid verdicts" "$out" "LEARNER_ADAPTER_OK"
 out=$(timeout 90 node clarification.mjs "$D" 2>&1); check "handwriting: rechecks preserve request identity, withdrawn dates and legacy scores" "$out" "CLARIFICATION_OK"

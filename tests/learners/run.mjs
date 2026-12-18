@@ -42,7 +42,7 @@ function fixture(id, role) {
   return {
     author: { question, key },
     reviewer: { answer: unclear ? null : key, unclear },
-    learner: { answer, unclear, control: id === "adult" ? "?" : "Aa" },
+    learner: { answer, unclear, control: id === "adult" ? "?" : "Type" },
     grader: { questions: [{ id: "q1", verdict, comment: "Fixture result" }] },
     feedback: { ease: unclear ? 2 : 4, friction: unclear, gradingConcern: id === "early" ? "" : "Check the verdict." },
   }[role];
@@ -143,7 +143,8 @@ Explain any unclear wording or layout in their voice, or use an empty string if 
 Reply only with JSON {"answer":integer,"control":"...", "unclear":""}.`), screen]);
   assert(Number.isSafeInteger(learner.answer) && typeof learner.control === "string" && typeof learner.unclear === "string", "Invalid attempt");
   const pad = page.locator("pen-input");
-  const neededHelp = learner.control.trim().toLowerCase() !== "aa";
+  const typeLabel = (await pad.locator(".pen-type-btn").innerText()).trim().toLowerCase();
+  const neededHelp = learner.control.trim().toLowerCase() !== typeLabel;
   // Continue even after a missed control so grading quality is still measured.
   await pad.locator(".pen-type-btn").click();
   const y = await pad.evaluate(p => Math.ceil(p.pad.band.height * p.pad.scale) + 60);

@@ -2032,8 +2032,10 @@ gap: 0.25rem;
 .pen-backup-row button {
 flex: 1;
 text-align: center;
-padding: 0 0.35rem;
+padding: 0.25rem 0.35rem;
 font-size: 0.84rem;
+white-space: normal;
+line-height: 1.15;
 }
 .pen-selfcheck-box {
 margin: 0.4rem 0 0.15rem;
@@ -3421,6 +3423,13 @@ touch-action: pan-y;
 .pen-pad-btn.pen-symbol-btn {
 min-width: 30px;
 font-weight: 600;
+}
+.pen-pad-btn.pen-type-btn {
+display: inline-flex;
+align-items: center;
+gap: 4px;
+padding: 0 7px;
+font-size: 12.5px;
 }
 .pen-pad-btn.pen-symbol-btn {
 font-family: "Cambria Math", "Segoe UI Symbol", serif;

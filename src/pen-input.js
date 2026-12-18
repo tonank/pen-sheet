@@ -19,6 +19,7 @@ sliders: "M4 6h16M4 12h16M4 18h16M9 4v4M15 10v4M11 16v4",
 flag: "M5 21V4m0 0h11l-2 4.5 2 4.5H5",
 pin: "M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1Z",
 plus: "M12 5v14M5 12h14",
+keyboard: "M3 6h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Zm3 4h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10",
 };
 function svgIcon(name, size = 17) {
 const s = document.createElementNS(SVG_NS, "svg");
@@ -38,6 +39,7 @@ s.append(p);
 return s;
 }
 const WORDS = {
+typeBtn: "Type",
 typeTool: "Type with the keyboard",
 symbolTool: "Draw symbols: a doodle becomes text (while typing, draw one to insert it)",
 exportFailed: "Your handwriting could not be prepared for hand-in. Your work is still here: keep writing or try handing in again.",
@@ -48,6 +50,8 @@ blank: "– Not answered",
 read: "I read:",
 answer: "Answer:",
 again: "← Change my answers",
+againOne: "← Change my answer",
+editAllAnswers: "← Edit all answers",
 retry: "Try again",
 checking: "Checking your work…",
 empty: "Nothing to hand in yet.",
@@ -63,7 +67,7 @@ pin: "Pin task",
 unpin: "Unpin task",
 clear: "Clear pad",
 clearAsk: "Erase this whole answer?",
-booxPdf: "Download PDF",
+booxPdf: "Blank PDF",
 booxUpload: "Upload PDF / PNG",
 booxMaking: "Building worksheet PDF…",
 fingerDraws: "Finger draws",
@@ -88,7 +92,7 @@ graderSetup: "Grader setup",
 flag: "Flag for review",
 unflag: "Remove flag",
 questionsNav: "Question navigator",
-printReview: "Print / Save PDF",
+printReview: "Print page",
 reviewAll: "All",
 reviewNeedsWork: "Needs work",
 reviewFlagged: "Flagged",
@@ -96,6 +100,7 @@ writeHere: "Write here…",
 hintTitle: "Need a hint?",
 rubricLabel: "Checklist",
 retryMissed: "Retry missed",
+retryMissedOnly: "Retry missed only",
 notChecked: "Not checked: the AI's reply skipped this answer. Hand in again to have it checked.",
 prevFeedback: "Previous feedback — revise above",
 copyNotes: "Copy study notes",
@@ -120,7 +125,7 @@ studentNamePlaceholder: "Your name (optional)",
 prevQ: "← Previous",
 nextQ: "Next →",
 scratchpad: "Scratchpad",
-saveBackup: "Save work (PDF)",
+saveBackup: "Save answers (PDF)",
 workPdfNote: "Saved work. To check it, open this PDF in the quiz (⚙ → Open saved work), or attach it to a chat with Claude.",
 workPdfSaved: "Saved {file}. Send this one file: whoever checks it opens it in the quiz with ⚙ → Open saved work, or attaches it to a chat with Claude.",
 loadBackup: "Open saved work",
@@ -756,6 +761,7 @@ const summaryNode = graded.summary ? h("div", { class: "pen-summary-card" }, ric
 const entries = Object.values(graded.grades ?? {});
 const correctCount = entries.filter((g) => g.verdict === "correct").length;
 const needsWorkCount = entries.filter((g) => g.verdict === "partial" || g.verdict === "incorrect" || g.verdict === "blank" || g.unchecked).length;
+const keptCount = entries.length - needsWorkCount;
 const copyNotesBtn =
 typeof buildStudyNotesMarkdown === "function"
 ? h(
@@ -780,8 +786,17 @@ typeof downloadStudyNotes === "function"
 ? h("button", { type: "button", class: "pen-sheet-btn", onclick: downloadStudyNotes }, word("saveNotes"))
 : null;
 const retryMissedBtn =
-needsWorkCount > 0 && !graded?.fromUpload && tutorAvailable("auto") && typeof retryMissed === "function" // an upload is not on the page to resend
-? h("button", { type: "button", class: "pen-retry-missed", onclick: retryMissed }, `${word("retryMissed")} (${needsWorkCount})`)
+needsWorkCount > 0 && entries.length > 1 && !graded?.fromUpload && tutorAvailable("auto") && typeof retryMissed === "function" // an upload is not on the page to resend
+? h(
+"button",
+{
+type: "button",
+class: "pen-retry-missed",
+title: keptCount > 0 ? "Keep finished answers locked and revise only the missed ones" : "Revise all answers with previous feedback shown underneath",
+onclick: retryMissed,
+},
+keptCount > 0 ? `${word("retryMissedOnly")} (${needsWorkCount})` : `${word("retryMissed")} (${needsWorkCount})`,
+)
 : null;
 const practiceWeakBtn =
 (needsWorkCount > 0 || flagged.size > 0) && typeof buildFollowUpDrillPrompt === "function"
@@ -811,6 +826,19 @@ const exportGradedBtn =
 typeof downloadBackup === "function"
 ? h("button", { type: "button", class: "pen-sheet-btn pen-export-graded", onclick: downloadBackup, title: "Save the graded work as one PDF to send back; open it in the quiz to see the red-pen marks" }, "📤 Save graded work (PDF)")
 : null;
+const againBtn =
+retryMissedBtn && keptCount === 0
+? null
+: h(
+"button",
+{
+type: "button",
+class: "pen-again",
+title: retryMissedBtn ? "Unlock every answer on this worksheet to edit and re-submit" : undefined,
+onclick: reopen,
+},
+retryMissedBtn ? word("editAllAnswers") : entries.length === 1 ? word("againOne") : word("again"),
+);
 const actionsRow = h(
 "div",
 { class: "pen-review-hub" },
@@ -818,7 +846,7 @@ h(
 "div",
 { class: "pen-feedback-actions" },
 retryMissedBtn,
-h("button", { type: "button", class: "pen-again", onclick: reopen }, word("again")),
+againBtn,
 freshRetakeBtn,
 practiceWeakBtn,
 ),
@@ -1592,7 +1620,7 @@ graded,
 };
 }
 // Each question as the PDF draws it: prompt, figure, and the handwriting where it sits on the paper.
-function pdfFields({ withGrades = false } = {}) {
+function pdfFields({ withGrades = false, withInk = true } = {}) {
 return penInputs().map((el, i) => {
 const nodes = taskNodesFor(el);
 const headingEl = nodes.find((n) => /^H[1-6]$/.test(n.tagName));
@@ -1601,7 +1629,7 @@ const promptText = nodes
 .map((n) => n.textContent?.trim())
 .filter(Boolean)
 .join("\n");
-const ink = el.pad?.isEmpty ? null : el.pad.toPNG();
+const ink = withInk && !el.pad?.isEmpty ? el.pad.toPNG() : null;
 const grade = withGrades ? graded?.grades?.[el.name] : null;
 return {
 name: el.name || `q${i + 1}`,
@@ -2281,9 +2309,12 @@ pageText().slice(0, 8000),
 .filter(Boolean)
 .join("\n\n");
 }
-function checkerBrief() {
+function checkerBrief({ blank = false } = {}) {
 try {
-return buildAiHandoffPrompt(fields());
+const items = blank
+? fields().map(({ q, label }) => ({ q, label, inks: [] }))
+: fields();
+return buildAiHandoffPrompt(items);
 } catch {
 return "";
 }
@@ -3872,7 +3903,8 @@ refreshTools();
 if (tools.tool === "type" && e.detail === 0) this.pad.typeBelow();
 },
 },
-"Aa",
+svgIcon("keyboard", 14),
+word("typeBtn"),
 );
 this.symbolBtn = h(
 "button",
@@ -4161,12 +4193,12 @@ return this.pad?.toPNG() ?? null;
 async function downloadBooxPdf() {
 const pens = penInputs();
 if (!pens.length) return null;
-status(h("p", { class: "pen-thinking" }, word("booxMaking")));
+tell(h("p", { class: "pen-thinking" }, word("booxMaking")));
 try {
-const blob = await exportWorksheetPdf({ title: document.title || "Stylus Worksheet", studentName, fields: pdfFields(), checker: checkerBrief() });
+const blob = await exportWorksheetPdf({ title: document.title || "Stylus Worksheet", studentName, fields: pdfFields({ withInk: false }), checker: checkerBrief({ blank: true }) });
 const slug = (document.title || "worksheet").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "worksheet";
 if (!(await saveFile(`${slug}-worksheet.pdf`, blob))) return blob;
-status(
+tell(
 h(
 "p",
 { class: "pen-sheet-msg" },
@@ -4176,7 +4208,7 @@ h(
 return blob;
 } catch (err) {
 console.warn("Worksheet PDF export failed:", err);
-status(h("p", { role: "alert" }, "Could not build the worksheet PDF here. Use Print / Save as PDF instead."));
+tell(h("p", { role: "alert" }, "Could not build the worksheet PDF here. Use Print / Save as PDF instead."));
 return null;
 }
 }
@@ -4361,8 +4393,8 @@ h("span", { class: "pen-readiness", hidden: true }),
 h(
 "div",
 { class: "pen-submit-utils" },
-h("button", { type: "button", class: "pen-boox-btn", title: "Save one complete PDF with all questions, your answers, and checker instructions", onclick: downloadBackup }, word("saveBackup")),
-h("button", { type: "button", class: "pen-boox-btn", title: "Download A4 worksheet PDF to write in your notes app", onclick: downloadBooxPdf }, word("booxPdf")),
+h("button", { type: "button", class: "pen-boox-btn", title: "Save one PDF with your answers, handwriting, grades, and restorable work", onclick: downloadBackup }, word("saveBackup")),
+h("button", { type: "button", class: "pen-boox-btn", title: "Download a blank A4 worksheet PDF to print or write in a notes app", onclick: downloadBooxPdf }, word("booxPdf")),
 h("button", { type: "button", class: "pen-boox-btn", title: "Upload your filled PDF or PNG pages for grading", onclick: () => fileInput.click() }, word("booxUpload")),
 h("button", { type: "button", class: "pen-boox-btn", title: "Export answer sheet PDF/PNG + coaching prompt for ChatGPT, Gemini, or Claude", onclick: exportForAI }, word("copyForAi")),
 fileInput,
